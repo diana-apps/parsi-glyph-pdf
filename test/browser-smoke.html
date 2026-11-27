@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<meta charset="utf-8">
+<title>آزمون PDF فارسی</title>
+<script type="importmap">
+{"imports":{"parsi-glyph-pdf":"./node_modules/parsi-glyph-pdf/dist/index.js","@myriaddreamin/typst-ts-web-compiler":"./node_modules/@myriaddreamin/typst-ts-web-compiler/pkg/wasm-pack-shim.mjs"}}
+</script>
+<output id="result" aria-live="polite">pending</output>
+<script type="module">
+import {createPdfRenderer} from 'parsi-glyph-pdf';
+const result = document.querySelector('#result');
+try {
+  const renderer = await createPdfRenderer();
+  const bytes = await renderer.render({title: 'سلام دنیا', blocks: [{type: 'paragraph', text: 'این می‌شود (ABC-123) در سال ۱۴۰۵.'}]});
+  if (new TextDecoder().decode(bytes.slice(0, 5)) !== '%PDF-') throw Error('Invalid PDF');
+  result.textContent = 'PDF_OK ' + bytes.length;
+} catch (error) {
+  result.textContent = 'PDF_FAILED ' + error.message;
+}
+</script>
+</html>

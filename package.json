@@ -1,0 +1,33 @@
+{
+  "name": "parsi-glyph-pdf",
+  "version": "0.1.0-alpha.1",
+  "private": true,
+  "description": "Browser-first Persian and Arabic PDF generation with right-to-left layout.",
+  "type": "module",
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" }
+  },
+  "files": ["dist"],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/hbsoftco/parsi-glyph-pdf.git"
+  },
+  "engines": { "node": ">=22.13.0" },
+  "scripts": {
+    "build": "tsc && node scripts/copy-assets.mjs",
+    "test": "npm run build && node --test test/shaping.test.mjs test/render.test.mjs",
+    "test:release": "npm test && node test/release.mjs",
+    "prepublishOnly": "npm run test:release"
+  },
+  "dependencies": {
+    "@myriaddreamin/typst-ts-web-compiler": "0.7.0"
+  },
+  "devDependencies": {
+    "bidi-js": "1.1.0",
+    "harfbuzzjs": "1.6.3",
+    "pdfjs-dist": "6.5.438",
+    "subset-font": "2.9.0",
+    "typescript": "5.9.3",
+    "vazirmatn": "33.0.3"
+  }
+}
