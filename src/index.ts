@@ -1,4 +1,5 @@
 import init, { TypstCompilerBuilder } from '@myriaddreamin/typst-ts-web-compiler';
+import { markerUrl, reattachText, type TextMarker } from './semantic.js';
 
 export type PdfBlock =
   | { type: 'heading' | 'paragraph'; text: string }
@@ -51,38 +52,60 @@ export async function createPdfRenderer(assets: PdfAssets = {}) {
       if (lang !== 'fa' && lang !== 'ar') throw new TypeError('lang must be fa or ar');
 
       const images = new Map<string, Uint8Array>();
-      const body = document.blocks.map((block, index) => {
-        switch (block.type) {
-          case 'heading':
-            return `#heading(${text(block.text)})`;
-          case 'paragraph':
-            return `#${text(block.text)}`;
-          case 'table': {
-            const width = block.headers.length;
-            if (!width || block.rows.some(row => row.length !== width)) {
-              throw new TypeError('Every row must have the same number of cells as the header');
+      const markers: TextMarker[] = [];
+      const groups: string[] = [];
+      function source(mark: boolean): string {
+        const renderText = mark
+          ? (value: string) => {
+              const group = groups.push(value) - 1;
+              const parts = [...value.matchAll(/\S+|\s+/gu)].map(match => {
+                const word = match[0];
+                if (/^\s/u.test(word)) return `#${text(word)}`;
+                const index = markers.push({ group, offset: match.index, value: word }) - 1;
+                return `#link("${markerUrl(index)}", ${text(word)})`;
+              });
+              return `[${parts.join('')}]`;
             }
-            return `#table(columns: ${width}, inset: 6pt, table.header(${block.headers.map(text).join(', ')}), ${block.rows.flat().map(text).join(', ')})`;
+          : text;
+        let imageNumber = 0;
+        const body = document.blocks.map((block, index) => {
+          switch (block.type) {
+            case 'heading':
+              return `#heading(${renderText(block.text)})`;
+            case 'paragraph':
+              return `#${renderText(block.text)}`;
+            case 'table': {
+              const width = block.headers.length;
+              if (!width || block.rows.some(row => row.length !== width)) {
+                throw new TypeError('Every row must have the same number of cells as the header');
+              }
+              return `#table(columns: ${width}, inset: 6pt, table.header(${block.headers.map(renderText).join(', ')}), ${block.rows.flat().map(renderText).join(', ')})`;
+            }
+            case 'image': {
+              if (block.format !== 'png' && block.format !== 'jpeg') throw new TypeError('Unsupported image format');
+              const path = `/figure-${index}.${block.format}`;
+              images.set(path, block.data);
+              imageNumber++;
+              const image = `image("${path}", width: 75%)`;
+              if (block.caption === undefined) return `#figure(${image})`;
+              if (!mark) return `#figure(${image}, caption: ${text(block.caption)})`;
+              // The measurement-only figure includes Typst's default label in the marked text.
+              const caption = renderText(`شكل ${imageNumber}: ${block.caption}`);
+              return `#figure(${image}, supplement: none, numbering: none, caption: ${caption})`;
+            }
+            default:
+              throw new TypeError('Unsupported PDF block');
           }
-          case 'image': {
-            if (block.format !== 'png' && block.format !== 'jpeg') throw new TypeError('Unsupported image format');
-            const path = `/figure-${index}.${block.format}`;
-            images.set(path, block.data);
-            const caption = block.caption === undefined ? '' : `, caption: ${text(block.caption)}`;
-            return `#figure(image("${path}", width: 75%)${caption})`;
-          }
-          default:
-            throw new TypeError('Unsupported PDF block');
-        }
-      });
+        });
 
-      const source = [
-        `#set document(title: ${JSON.stringify(document.title)})`,
-        '#set page("a4", margin: 2cm)',
-        `#set text(font: "Vazirmatn", lang: "${lang}", dir: rtl, size: 11pt)`,
-        `#heading(level: 1, ${text(document.title)})`,
-        ...body,
-      ].join('\n\n');
+        return [
+          `#set document(title: ${JSON.stringify(document.title)})`,
+          '#set page("a4", margin: 2cm)',
+          `#set text(font: "Vazirmatn", lang: "${lang}", dir: rtl, size: 11pt)`,
+          `#heading(level: 1, ${renderText(document.title)})`,
+          ...body,
+        ].join('\n\n');
+      }
 
       const builder = new TypstCompilerBuilder();
       try {
@@ -97,13 +120,18 @@ export async function createPdfRenderer(assets: PdfAssets = {}) {
       // The WASM implementation consumes the builder when build() is called.
       const compiler = await builder.build();
       try {
-        compiler.add_source('/document.typ', source);
-        for (const [path, bytes] of images) compiler.map_shadow(path, bytes);
-        const { result, diagnostics } = compiler.compile('/document.typ', null, 'pdf', 2);
-        if (!(result instanceof Uint8Array)) {
-          throw new Error(`PDF generation failed: ${JSON.stringify(diagnostics ?? [])}`);
-        }
-        return result;
+        const compile = (mark: boolean) => {
+          compiler.add_source('/document.typ', source(mark));
+          for (const [path, bytes] of images) compiler.map_shadow(path, bytes);
+          const { result, diagnostics } = compiler.compile('/document.typ', null, 'pdf', 2);
+          if (!(result instanceof Uint8Array)) {
+            throw new Error(`PDF generation failed: ${JSON.stringify(diagnostics ?? [])}`);
+          }
+          return result;
+        };
+        const rendered = compile(false);
+        const measurement = compile(true);
+        return await reattachText(rendered, measurement, markers, groups);
       } finally {
         compiler.free();
       }

@@ -2,18 +2,87 @@
 <html lang="fa" dir="rtl">
 <meta charset="utf-8">
 <title>آزمون PDF فارسی</title>
+<link rel="stylesheet" href="./node_modules/pdfjs-dist/web/pdf_viewer.css">
 <script type="importmap">
-{"imports":{"parsi-glyph-pdf":"./node_modules/parsi-glyph-pdf/dist/index.js","@myriaddreamin/typst-ts-web-compiler":"./node_modules/@myriaddreamin/typst-ts-web-compiler/pkg/wasm-pack-shim.mjs"}}
+{
+  "imports": {
+    "parsi-glyph-pdf": "./node_modules/parsi-glyph-pdf/dist/index.js",
+    "@myriaddreamin/typst-ts-web-compiler": "./node_modules/@myriaddreamin/typst-ts-web-compiler/pkg/wasm-pack-shim.mjs",
+    "bidi-js": "./node_modules/bidi-js/dist/bidi.mjs",
+    "pdf-lib": "./node_modules/pdf-lib/dist/pdf-lib.esm.min.js",
+    "pdfjs-lib": "./node_modules/pdfjs-dist/build/pdf.mjs"
+  }
+}
 </script>
 <output id="result" aria-live="polite">pending</output>
+<div id="copy-test" class="textLayer"></div>
 <script type="module">
-import {createPdfRenderer} from 'parsi-glyph-pdf';
+import { createPdfRenderer } from 'parsi-glyph-pdf';
+import * as pdfjs from 'pdfjs-lib';
+globalThis.pdfjsLib = pdfjs;
+pdfjs.GlobalWorkerOptions.workerSrc = './node_modules/pdfjs-dist/build/pdf.worker.mjs';
+const { EventBus, PDFFindController, FindState } = await import('./node_modules/pdfjs-dist/web/pdf_viewer.mjs');
+
 const result = document.querySelector('#result');
+const original = ['سلام دنیا', 'این می‌شود (ABC-123) در سال ۱۴۰۵.', 'السَّلَامُ عَلَيْكُمْ'];
+
 try {
   const renderer = await createPdfRenderer();
-  const bytes = await renderer.render({title: 'سلام دنیا', blocks: [{type: 'paragraph', text: 'این می‌شود (ABC-123) در سال ۱۴۰۵.'}]});
-  if (new TextDecoder().decode(bytes.slice(0, 5)) !== '%PDF-') throw Error('Invalid PDF');
-  result.textContent = 'PDF_OK ' + bytes.length;
+  const bytes = await renderer.render({
+    title: 'آزمون کپی و جست‌وجو',
+    blocks: original.map(text => ({ type: 'paragraph', text })),
+  });
+  const pdf = await pdfjs.getDocument({ data: bytes }).promise;
+  const page = await pdf.getPage(1);
+  const container = document.querySelector('#copy-test');
+  const layer = new pdfjs.TextLayer({
+    textContentSource: page.streamTextContent(),
+    viewport: page.getViewport({ scale: 1 }),
+    container,
+  });
+  await layer.render();
+  const selection = getSelection();
+  selection.selectAllChildren(container);
+  const copied = selection.toString().normalize('NFC');
+  selection.removeAllRanges();
+  for (const expected of original) {
+    if (!copied.includes(expected.normalize('NFC'))) throw Error('PDF.js selection mismatch: ' + expected);
+  }
+
+  const bus = new EventBus();
+  const finder = new PDFFindController({
+    eventBus: bus,
+    linkService: { page: 1, pagesCount: pdf.numPages, isPageVisible: () => true },
+    delay: 0,
+  });
+  finder.setDocument(pdf);
+
+  async function search(query) {
+    const signal = new AbortController();
+    try {
+      return await new Promise((resolve, reject) => {
+        const timeout = setTimeout(() => reject(Error('Find timeout: ' + query)), 5000);
+        bus.on('updatefindcontrolstate', event => {
+          if (event.rawQuery !== query || event.state === FindState.PENDING) return;
+          clearTimeout(timeout);
+          resolve(event.state === FindState.FOUND);
+        }, { signal: signal.signal });
+        bus.dispatch('find', {
+          query, type: '', caseSensitive: true, entireWord: false, findPrevious: false,
+          matchDiacritics: true, highlightAll: false,
+        });
+      });
+    } finally {
+      signal.abort();
+    }
+  }
+
+  for (const query of [...original, 'می‌شود', '۱۴۰۵', 'ABC-123']) {
+    if (!await search(query)) throw Error('PDF.js search mismatch: ' + query);
+  }
+  if (await search('سالم دنیا')) throw Error('PDF.js matched corrupted text');
+
+  result.textContent = 'PDF_OK ' + container.querySelectorAll('span').length;
 } catch (error) {
   result.textContent = 'PDF_FAILED ' + error.message;
 }

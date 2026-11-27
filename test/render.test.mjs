@@ -15,6 +15,7 @@ test('renders a valid handover PDF with a multipage table and inline raster imag
     const pdf = await task.promise;
     assert.ok(pdf.numPages >= 2);
     const [first, last] = await Promise.all([pdf.getPage(1), pdf.getPage(pdf.numPages)]);
+    assert.deepEqual(await first.getAnnotations(), []);
     const firstText = (await first.getTextContent()).items.map(item => item.str).join(' ');
     const finalText = (await last.getTextContent()).items.map(item => item.str).join(' ');
     assert.match(firstText, /ABC-123/u);
