@@ -6,6 +6,7 @@ import { chromium } from 'playwright';
 import { getDocument, OPS } from 'pdfjs-dist/legacy/build/pdf.mjs';
 
 const root = resolve('playground/dist');
+const sitePath = '/parsi-glyph-pdf/';
 const mime = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript',
   '.css': 'text/css', '.wasm': 'application/wasm', '.ttf': 'font/ttf',
@@ -13,7 +14,8 @@ const mime = {
 const server = createServer(async (request, response) => {
   try {
     const url = new URL(request.url, 'http://localhost');
-    const file = resolve(root, url.pathname === '/' ? 'index.html' : '.' + url.pathname);
+    if (!url.pathname.startsWith(sitePath)) return response.writeHead(404).end();
+    const file = resolve(root, url.pathname.slice(sitePath.length) || 'index.html');
     if (!file.startsWith(root + sep)) return response.writeHead(404).end();
     const bytes = await readFile(file);
     response.writeHead(200, { 'Content-Type': mime[extname(file)] ?? 'application/octet-stream' }).end(bytes);
@@ -22,7 +24,7 @@ const server = createServer(async (request, response) => {
   }
 });
 await new Promise((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve));
-const address = `http://127.0.0.1:${server.address().port}/`;
+const address = `http://127.0.0.1:${server.address().port}${sitePath}`;
 
 let browser;
 try {
@@ -32,7 +34,7 @@ try {
   page.on('pageerror', error => errors.push(error.message));
   await page.goto(address);
   await page.waitForFunction(() => document.querySelector('#status').textContent === 'سند آماده است.');
-  await page.getByLabel('عنوان ملک').fill('ملک نمونه تازه');
+  await page.getByRole('textbox', { name: 'عنوان ملک', exact: true }).fill('ملک نمونه تازه');
   await page.getByLabel('اندازه کاغذ').selectOption('A5');
   await page.getByLabel('جهت صفحه').selectOption('landscape');
   const canvas = page.locator('#signature');
@@ -49,6 +51,25 @@ try {
   await page.mouse.up();
   await page.getByRole('button', { name: 'ساخت پیش‌نمایش' }).click();
   await page.waitForFunction(() => document.querySelector('#status').textContent === 'سند آماده است.');
+  await page.getByRole('button', { name: 'جدول‌ها', exact: true }).click();
+  await page.getByRole('button', { name: 'افزودن ستون' }).click();
+  await page.getByLabel('عنوان ستون ۴').fill('یادداشت');
+  await page.getByLabel('سلول ردیف ۱ ستون ۴').fill('تست سلول');
+  await page.getByRole('button', { name: 'افزودن ردیف' }).click();
+  await page.getByLabel('سلول ردیف ۲ ستون ۱').focus();
+  await page.getByLabel('فیلد پیشنهادی برای سلول').selectOption('property');
+  await page.getByRole('button', { name: 'درج فیلد' }).click();
+  assert.equal(await page.getByLabel('سلول ردیف ۲ ستون ۱').inputValue(), '{{property}}');
+  await page.getByRole('button', { name: 'چسباندن از اکسل' }).click();
+  await page.getByLabel('ردیف‌ها را همراه با عنوان ستون‌ها کپی کنید').fill('نام\tوضعیت\nنقشه\tدریافت شد');
+  await page.getByRole('button', { name: 'افزودن به سند' }).click();
+  assert.equal(await page.getByLabel('سلول ردیف ۱ ستون ۱').inputValue(), 'نقشه');
+  await page.getByRole('button', { name: 'پیش‌نمایش PDF' }).click();
+  await page.waitForFunction(() => document.querySelector('#document-form').hidden);
+  await page.getByRole('button', { name: 'ویرایش سند' }).click();
+  assert.equal(await page.getByLabel('سلول ردیف ۱ ستون ۱').inputValue(), 'نقشه');
+  await page.getByRole('button', { name: 'ساخت پیش‌نمایش' }).click();
+  await page.waitForFunction(() => document.querySelector('#status').textContent === 'سند آماده است.');
   const pendingDownload = page.waitForEvent('download');
   await page.getByRole('link', { name: 'دانلود PDF' }).click();
   const downloaded = await pendingDownload;
@@ -59,11 +80,18 @@ try {
   try {
     const pdf = await task.promise;
     const documentPage = await pdf.getPage(1);
-    const text = (await documentPage.getTextContent()).items.map(item => item.str).join(' ');
+    const pages = await Promise.all(Array.from({ length: pdf.numPages }, (_, index) => pdf.getPage(index + 1)));
+    const pageTexts = await Promise.all(pages.map(async entry =>
+      (await entry.getTextContent()).items.map(item => item.str).join(' ')));
+    const text = pageTexts.join(' ');
     assert.ok(text.includes('ملک نمونه تازه'));
-    assert.ok(text.includes('صفحه ۱ از ۱'));
+    assert.ok(text.includes('تست سلول'));
+    assert.ok(text.includes('دریافت شد'));
+    const localNumber = new Intl.NumberFormat('fa');
+    assert.ok(pageTexts[0].includes('صفحه ۱ از ' + localNumber.format(pdf.numPages)));
     assert.deepEqual(documentPage.view.map(value => Math.round(value)), [0, 0, 595, 420]);
-    assert.ok((await documentPage.getOperatorList()).fnArray.includes(OPS.paintImageXObject));
+    const operators = await Promise.all(pages.map(entry => entry.getOperatorList()));
+    assert.ok(operators.some(entry => entry.fnArray.includes(OPS.paintImageXObject)));
   } finally {
     await task.destroy();
   }
@@ -88,6 +116,9 @@ try {
   const mobile = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true });
   await mobile.goto(address);
   await mobile.waitForFunction(() => document.querySelector('#status').textContent === 'سند آماده است.');
+  await mobile.getByRole('button', { name: 'جدول‌ها', exact: true }).click();
+  await mobile.getByRole('button', { name: 'جدول چندصفحه‌ای' }).click();
+  assert.equal(await mobile.locator('#table-body tr').count(), 70);
   assert.ok(await mobile.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await mobile.screenshot({ path: 'artifacts/playground-mobile.png' });
   console.log('Playground: production build, template, signature capture, PDF download and mobile layout passed');

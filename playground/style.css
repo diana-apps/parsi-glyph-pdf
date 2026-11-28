@@ -17,3 +17,62 @@
   cursor: crosshair;
   background: white;
 }
+
+:root {
+  --studio-teal: #164b49;
+  --studio-muted: #536d69;
+  --studio-paper: #e9efed;
+  --studio-line: #d7e3de;
+  --color-primary: #164b49;
+  --color-primary-content: #fff;
+}
+
+body { background: #f3f6f4; color: #182f30; }
+.studio-header, .mode-bar { border-bottom: 1px solid var(--studio-line); }
+.studio-mark {
+  display: grid;
+  place-items: center;
+  width: 2.6rem;
+  aspect-ratio: 1;
+  border-radius: 0.65rem;
+  background: var(--studio-teal);
+  color: white;
+  font-size: 1.55rem;
+  font-weight: 700;
+}
+.mode-bar button[aria-pressed="true"], .editor-switch button[aria-pressed="true"] {
+  background: #e1ece7;
+  color: var(--studio-teal);
+  border-color: var(--studio-line);
+}
+.studio label.btn:focus-within { outline: 2px solid var(--studio-teal); }
+.preview-panel { background: var(--studio-teal); color: white; }
+.preview-panel header { min-height: 3.2rem; }
+.paper-label { color: #def0e5; }
+.preview-surface {
+  background: var(--studio-paper);
+  background-image: radial-gradient(#91a7a051 1px, transparent 1px);
+  background-size: 12px 12px;
+  padding: clamp(0.55rem, 2vw, 1.25rem);
+}
+#preview {
+  display: block;
+  margin-inline: auto;
+  width: 100%;
+  height: clamp(29rem, 74vh, 64rem);
+  background: white;
+  box-shadow: 0 2px 10px #18322a22;
+}
+.cell-grid { max-height: 24rem; }
+.cell-grid .table { width: max-content; min-width: 100%; }
+.cell-grid :is(th, td) { padding: .22rem; }
+.cell-grid :is(th, td):first-child { min-width: 3.5rem; }
+.cell-grid .input { min-width: 7.5rem; width: 100%; }
+.cell-grid thead th { background: #e9f1ec; color: var(--studio-teal); }
+.cell-grid .input:focus { outline: 2px solid var(--studio-teal); outline-offset: -2px; }
+[hidden] { display: none !important; }
+@media (min-width: 900px) {
+  .workspace { grid-template-columns: minmax(0, 31rem) minmax(0, 1fr); }
+  .workspace[data-mode="preview"] { grid-template-columns: minmax(0, 1fr); }
+}
+.workspace[data-mode="preview"] .preview-panel { width: 100%; max-width: 72rem; margin-inline: auto; }

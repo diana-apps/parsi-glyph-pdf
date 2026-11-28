@@ -1,4 +1,5 @@
 import './style.css';
+import { defaultTable, installTableEditor } from './table-editor.js';
 import {
   applyTemplateStage, captureSignature, createPdfRenderer, PAGE_SIZES, resolvePdfTemplate,
 } from '../dist/index.js';
@@ -17,6 +18,43 @@ let hasInk = false;
 let previewUrl;
 let imported;
 const templateInputs = new Map();
+const sampleTables = [defaultTable()];
+let revision = 0;
+function markDirty() {
+  revision++;
+  field('status').textContent = 'پیش‌نمایش نیاز به به‌روزرسانی دارد.';
+  field('status').classList.remove('text-error');
+  field('download').classList.add('hidden');
+}
+const refreshTables = installTableEditor(field, () => imported?.blocks ?? sampleTables,
+  () => (imported ?? template()).stages.flatMap(stage => stage.fields), markDirty);
+
+function setSection(tables) {
+  field('document-settings').hidden = tables;
+  field('table-settings').hidden = !tables;
+  field('document-section').setAttribute('aria-pressed', String(!tables));
+  field('table-section').setAttribute('aria-pressed', String(tables));
+}
+function setMode(preview) {
+  field('workspace').dataset.mode = preview ? 'preview' : 'edit';
+  form.hidden = preview;
+  field('edit-mode').setAttribute('aria-pressed', String(!preview));
+  field('preview-mode').setAttribute('aria-pressed', String(preview));
+}
+field('document-section').addEventListener('click', () => setSection(false));
+field('table-section').addEventListener('click', () => setSection(true));
+field('edit-mode').addEventListener('click', () => setMode(false));
+field('preview-mode').addEventListener('click', () => {
+  if (!form.reportValidity()) return;
+  void generate().then(ready => { if (ready) setMode(true); });
+});
+form.addEventListener('invalid', () => {
+  setMode(false);
+  setSection(false);
+}, true);
+form.addEventListener('input', event => {
+  if (field('document-settings').contains(event.target)) markDirty();
+});
 
 function position(event) {
   const rect = canvas.getBoundingClientRect();
@@ -35,6 +73,7 @@ canvas.addEventListener('pointerdown', event => {
   ink.lineTo(x + 0.1, y + 0.1);
   ink.stroke();
   hasInk = true;
+  markDirty();
   field('signature-file').value = '';
 });
 canvas.addEventListener('pointermove', event => {
@@ -50,6 +89,7 @@ for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
 function clearInk() {
   ink.clearRect(0, 0, canvas.width, canvas.height);
   hasInk = false;
+  markDirty();
 }
 field('clear-signature').addEventListener('click', () => {
   clearInk();
@@ -86,7 +126,7 @@ function template() {
     blocks: [
       { type: 'paragraph', text: field('body-text').value, align: field('justify').checked ? 'justify' : 'right',
         kashida: field('justify').checked && field('kashida').checked },
-      { type: 'table', headers: ['شماره پرونده', 'عنوان ملک', 'مساحت'], rows: [['{{identifier}}', '{{property}}', '{{area}}']] },
+      ...sampleTables,
       { type: 'image', field: 'signature', caption: 'امضای بازدید', maxWidth: 140, maxHeight: 44 },
     ],
   };
@@ -167,6 +207,10 @@ templateFile.addEventListener('change', async () => {
     sample.classList.add('hidden');
     for (const input of sample.querySelectorAll('input, select, textarea')) input.disabled = true;
     imported = source;
+    revision++;
+    refreshTables();
+    setMode(false);
+    setSection(false);
     if (previewUrl) {
       URL.revokeObjectURL(previewUrl);
       previewUrl = undefined;
@@ -186,13 +230,20 @@ templateFile.addEventListener('change', async () => {
 async function generate() {
   const status = field('status');
   const button = field('generate');
+  if (button.disabled) return false;
   button.disabled = true;
+  const startedAt = revision;
   status.textContent = 'در حال ساخت سند…';
   status.classList.remove('text-error');
   try {
     const source = imported ?? template();
     const values = await readValues(source);
-    const bytes = await (await renderer).render(resolvePdfTemplate(source, values));
+    const resolved = resolvePdfTemplate(source, values);
+    const bytes = await (await renderer).render(resolved);
+    if (startedAt !== revision) return false;
+    const size = resolved.page?.size ?? 'A4';
+    const label = typeof size === 'string' ? size : size.join(' × ') + ' pt';
+    field('paper-label').textContent = label + (resolved.page?.orientation === 'landscape' ? ' · افقی' : ' · عمودی');
     const previous = previewUrl;
     previewUrl = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
     field('preview').src = previewUrl + '#toolbar=0&navpanes=0&view=FitH';
@@ -200,9 +251,12 @@ async function generate() {
     field('download').classList.remove('hidden');
     if (previous) URL.revokeObjectURL(previous);
     status.textContent = 'سند آماده است.';
+    return true;
   } catch (error) {
+    if (startedAt !== revision) return false;
     status.classList.add('text-error');
     status.textContent = 'ساخت سند انجام نشد. ' + error.message;
+    return false;
   } finally {
     button.disabled = false;
   }

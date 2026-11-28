@@ -102,3 +102,12 @@ the production build in Chrome and `npm run test:signature` to verify the
 CMS integration.
 
 The playground is a development example and is excluded from the npm tarball.
+
+The playground includes a table editor for adding and deleting rows and columns,
+pasting tab-separated data from a spreadsheet, and inserting template fields.
+It can also demonstrate repeated headings with a 70-row sample. The edit and
+PDF preview modes use the same template, and imported tables are editable.
+
+The GitHub Pages workflow builds and tests the demo on pushes to
+`codex/rtl-pdf-text` and publishes the static output. The npm release checks
+run separately.

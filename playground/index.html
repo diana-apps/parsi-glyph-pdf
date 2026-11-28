@@ -5,20 +5,39 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>آزمایشگاه PDF فارسی</title>
   </head>
-  <body class="min-h-screen bg-base-200">
-    <main class="mx-auto max-w-[1440px] px-4 pb-8 sm:px-7">
-      <header class="flex flex-wrap items-end justify-between gap-3 border-b border-base-300 py-6">
-        <h1 class="text-2xl font-bold tracking-tight sm:text-3xl">آزمایشگاه PDF فارسی</h1>
-        <div class="flex flex-wrap gap-2">
-          <label class="btn btn-sm"><span>باز کردن قالب</span>
+  <body>
+    <main class="studio mx-auto max-w-[1600px] px-4 pb-8 sm:px-8">
+      <header class="studio-header flex flex-wrap items-center justify-between gap-4 py-5">
+        <div class="flex items-center gap-3">
+          <span class="studio-mark" aria-hidden="true">پ</span>
+          <div><h1 class="text-xl font-bold sm:text-2xl">آزمایشگاه PDF فارسی</h1>
+          <p class="text-xs text-base-content/65" dir="ltr">Parsi Glyph PDF</p></div>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <label class="btn btn-sm btn-ghost"><span>باز کردن قالب</span>
             <input class="sr-only" type="file" id="import-template" accept=".json,application/json">
           </label>
-          <a id="download" class="btn btn-sm hidden" download="parsi-document.pdf">دانلود PDF</a>
+          <button class="btn btn-sm" type="button" id="export-template">ذخیره قالب</button>
+          <a id="download" class="btn btn-sm btn-primary hidden" download="parsi-document.pdf">دانلود PDF</a>
         </div>
       </header>
-
-      <div class="mt-5 grid items-start gap-5 lg:grid-cols-[380px_minmax(0,1fr)]">
-        <form id="document-form" class="space-y-5 rounded-box border border-base-300 bg-base-100 p-4 sm:p-5">
+      <nav class="mode-bar flex flex-wrap items-center justify-between gap-3 py-3" aria-label="نمای سند">
+        <div class="join">
+          <button class="btn btn-sm join-item" type="button" id="edit-mode" aria-pressed="true">ویرایش سند</button>
+          <button class="btn btn-sm join-item" type="button" id="preview-mode" aria-pressed="false">پیش‌نمایش PDF</button>
+        </div>
+        <div class="flex flex-wrap items-center gap-3">
+          <p id="status" role="status" class="text-xs"></p>
+          <button class="btn btn-sm btn-primary" id="generate" type="submit" form="document-form">ساخت پیش‌نمایش</button>
+        </div>
+      </nav>
+      <div id="workspace" class="workspace mt-4 grid items-start gap-4">
+        <form id="document-form" class="min-w-0 overflow-hidden rounded-box border border-base-300 bg-base-100">
+          <div class="editor-switch flex gap-2 border-b border-base-300 px-4 py-3" role="group" aria-label="بخش ویرایش">
+            <button id="document-section" type="button" class="btn btn-sm btn-ghost" aria-pressed="true">مشخصات سند</button>
+            <button id="table-section" type="button" class="btn btn-sm btn-ghost" aria-pressed="false">جدول‌ها</button>
+          </div>
+          <div class="p-4 sm:p-5" id="document-settings">
           <div id="sample-settings" class="space-y-5">
             <fieldset class="grid gap-3">
               <legend class="mb-3 font-bold">مشخصات پرونده</legend>
@@ -69,19 +88,63 @@
             </fieldset>
           </div>
           <div id="template-settings" class="hidden space-y-5"></div>
-          <p id="status" role="status" aria-live="polite" class="min-h-5 text-sm"></p>
-          <div class="flex flex-wrap gap-2">
-            <button class="btn btn-primary grow" id="generate" type="submit">ساخت پیش‌نمایش</button>
-            <button class="btn" type="button" id="export-template">ذخیره قالب</button>
           </div>
+          <section id="table-settings" class="space-y-4 p-4 sm:p-5" hidden aria-labelledby="table-heading">
+            <div class="flex flex-wrap items-start justify-between gap-2">
+              <div><h2 id="table-heading" class="font-bold">ویرایش جدول</h2>
+              <p class="mt-1 text-xs text-base-content/65">عنوان ستون‌ها و سلول‌ها را مستقیم ویرایش کنید.</p></div>
+              <button id="add-table" class="btn btn-sm btn-primary btn-soft" type="button">افزودن جدول</button>
+            </div>
+            <div class="grid gap-1 text-sm">
+              <label for="table-select">جدول سند</label>
+              <select id="table-select" class="select select-sm w-full"></select>
+            </div>
+            <div id="table-tools" class="space-y-3">
+              <div class="flex flex-wrap gap-2">
+                <button id="add-row" class="btn btn-sm" type="button">افزودن ردیف</button>
+                <button id="add-column" class="btn btn-sm" type="button">افزودن ستون</button>
+                <button id="remove-table" class="btn btn-sm btn-ghost" type="button">حذف جدول</button>
+              </div>
+              <div class="cell-grid overflow-x-auto rounded-field border border-base-300" tabindex="0" aria-label="سلول‌های جدول">
+                <table class="table table-sm table-pin-rows"><thead id="table-head"></thead><tbody id="table-body"></tbody></table>
+              </div>
+              <div class="flex flex-wrap items-end gap-2">
+                <div class="grid grow gap-1 text-sm">
+                  <label for="table-field">فیلد پیشنهادی برای سلول</label>
+                  <select id="table-field" class="select select-sm w-full"></select>
+                </div>
+                <button id="insert-field" class="btn btn-sm" type="button" disabled>درج فیلد</button>
+              </div>
+            </div>
+            <div class="border-t border-base-300 pt-3">
+              <h3 class="mb-2 text-sm font-bold">جدول‌های پیشنهادی</h3>
+              <div class="flex flex-wrap gap-2" id="table-presets"></div>
+              <button id="paste-table" class="btn btn-sm mt-3" type="button">چسباندن از اکسل</button>
+            </div>
+          </section>
         </form>
-
-        <section class="overflow-hidden rounded-box border border-base-300 bg-base-100" aria-labelledby="preview-title">
-          <h2 id="preview-title" class="border-b border-base-300 px-5 py-3 font-bold">پیش‌نمایش سند</h2>
-          <iframe id="preview" title="پیش‌نمایش PDF" class="block h-[76vh] min-h-[560px] w-full bg-base-200"></iframe>
+        <section class="preview-panel min-w-0 overflow-hidden rounded-box border border-base-300" aria-labelledby="preview-title">
+          <header class="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
+            <h2 id="preview-title" class="text-sm font-bold">پیش‌نمایش سند</h2>
+            <span id="paper-label" class="paper-label text-xs"></span>
+          </header>
+          <div class="preview-surface"><iframe id="preview" title="پیش‌نمایش PDF"></iframe></div>
         </section>
       </div>
     </main>
+    <dialog id="paste-dialog" class="modal">
+      <form method="dialog" class="modal-box">
+        <h2 class="text-lg font-bold">چسباندن داده از اکسل</h2>
+        <label class="mt-3 grid gap-1 text-sm" for="paste-data">ردیف‌ها را همراه با عنوان ستون‌ها کپی کنید
+          <textarea id="paste-data" class="textarea min-h-28 w-full" required></textarea>
+        </label>
+        <p id="paste-error" role="alert" class="mt-2 text-sm text-error"></p>
+        <div class="modal-action">
+          <button class="btn" value="cancel" formnovalidate>انصراف</button>
+          <button class="btn btn-primary" value="apply">افزودن به سند</button>
+        </div>
+      </form>
+    </dialog>
     <script type="module" src="./main.js"></script>
   </body>
 </html>
