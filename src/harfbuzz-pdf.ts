@@ -1,6 +1,6 @@
 import createBidi from 'bidi-js';
 import * as hb from 'harfbuzzjs';
-import { PDFDocument, PDFName, PDFString, type PDFImage, type PDFRef } from 'pdf-lib';
+import { decodePDFRawStream, PDFDocument, PDFRawStream, PDFName, PDFString, type PDFImage, type PDFRef } from 'pdf-lib';
 import { validatePositioned, type PositionedPdfDocument } from './positioned.js';
 import { textForActualText } from './pdf-text.js';
 import { createTrueTypeSubsetter } from './font-subset.js';
@@ -282,9 +282,10 @@ interface RenderedLine {
   y: number;
   size: number;
   encoding: ReturnType<typeof createFontEncoding>;
+  rotateAbout?: { x: number; y: number };
 }
 
-function emitLine({ text, glyphs, x, y, size, encoding }: RenderedLine, pageRtl: boolean) {
+function emitLine({ text, glyphs, x, y, size, encoding, rotateAbout }: RenderedLine, pageRtl: boolean) {
   const scale = size / encoding.font.face.upem;
   const main = glyphs.filter(glyph => glyph.unicode !== '\u200b');
   const marks = glyphs.filter(glyph => glyph.gid && glyph.unicode === '\u200b');
@@ -316,7 +317,35 @@ function emitLine({ text, glyphs, x, y, size, encoding }: RenderedLine, pageRtl:
     ? `/Span << /ActualText <FEFF> >> BDC BT /${encoding.resource} ${size} Tf ${paintMarks} ET EMC\n`
     : '';
   const unicode = unicodeHex(textForActualText(text, pageRtl));
-  return `${decoration}/Span << /ActualText <FEFF${unicode}> >> BDC\nBT /${encoding.resource} ${size} Tf ${commands.join('\n')} ET\nEMC`;
+  const content = `${decoration}/Span << /ActualText <FEFF${unicode}> >> BDC\nBT /${encoding.resource} ${size} Tf ${commands.join('\n')} ET\nEMC`;
+  if (!rotateAbout) return content;
+  return `q 0 1 -1 0 ${format(rotateAbout.x + rotateAbout.y)} ${format(rotateAbout.y - rotateAbout.x)} cm\n${content}\nQ`;
+}
+
+async function embedPng(pdf: PDFDocument, data: Uint8Array): Promise<PDFImage> {
+  const image = await pdf.embedPng(data);
+  // PNG IHDR color types 0 and 4 are grayscale, with type 4 including alpha.
+  if (data[25] !== 0 && data[25] !== 4) return image;
+
+  await image.embed();
+  const stream = pdf.context.lookup(image.ref);
+  if (!(stream instanceof PDFRawStream)) return image;
+  const rgb = decodePDFRawStream(stream).decode();
+  if (rgb.length !== image.width * image.height * 3) return image;
+  const grayscale = new Uint8Array(rgb.length / 3);
+  for (let pixel = 0; pixel < grayscale.length; pixel++) {
+    const i = pixel * 3;
+    if (rgb[i] !== rgb[i + 1] || rgb[i] !== rgb[i + 2]) return image;
+    grayscale[pixel] = rgb[i];
+  }
+
+  const grayStream = pdf.context.flateStream(grayscale, {
+    Type: 'XObject', Subtype: 'Image', Width: image.width, Height: image.height,
+    ColorSpace: 'DeviceGray', BitsPerComponent: 8,
+    SMask: stream.dict.get(PDFName.of('SMask')),
+  });
+  pdf.context.assign(image.ref, grayStream);
+  return image;
 }
 
 /** A direct TrueType/ToUnicode writer for evaluating the reconstructed Claude approach. */
@@ -367,7 +396,7 @@ export async function createHarfBuzzPdfRenderer(assets: HarfBuzzAssets = {}) {
           if (item.type === 'image') {
             let img = images.get(item.data);
             if (!img) {
-              img = await (item.format === 'png' ? pdf.embedPng(item.data) : pdf.embedJpg(item.data));
+              img = await (item.format === 'png' ? embedPng(pdf, item.data) : pdf.embedJpg(item.data));
               images.set(item.data, img);
             }
             page.drawImage(img, { x: item.x, y: height - item.y - item.height, width: item.width, height: item.height });
@@ -378,14 +407,19 @@ export async function createHarfBuzzPdfRenderer(assets: HarfBuzzAssets = {}) {
           const encoding = item.bold ? bold : regular;
           const { font } = encoding;
           const lineHeight = item.size * 1.2;
-          const top = item.y + (item.height - textLines.length * lineHeight) / 2;
+          const vertical = item.rotation === 90;
+          const center = { x: item.x + item.width / 2, y: item.y + item.height / 2 };
+          const boxWidth = vertical ? item.height : item.width;
+          const top = center.y - textLines.length * lineHeight / 2;
+          const left = center.x - boxWidth / 2;
           for (const [index, value] of textLines.entries()) {
             if (!value) continue;
             const line = shapeLine(value, lang, font, 'visual', item.direction);
             const width = line.advance * item.size / font.face.upem;
-            const offset = item.align === 'left' ? 0 : (item.width - width) * (item.align === 'center' ? 0.5 : 1);
+            const offset = item.align === 'left' ? 0 : (boxWidth - width) * (item.align === 'center' ? 0.5 : 1);
             lines.push({
-              ...line, x: item.x + offset, y: height - (top + index * lineHeight + item.size * 0.91),
+              ...line, x: left + offset, y: height - (top + index * lineHeight + item.size * 0.91),
+              rotateAbout: vertical ? { x: center.x, y: height - center.y } : undefined,
               size: item.size, encoding,
             });
           }

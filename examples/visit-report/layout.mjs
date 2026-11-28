@@ -100,7 +100,7 @@ export function visitReport(data, illustrations) {
 
   box(X, 360, W, 58);
   line(RIGHT - 27, 360, RIGHT - 27, 418);
-  centered('مشخصات\nسند', RIGHT - 26, 361, 25, 57, { size: 6.2 });
+  centered('مشخصات سند', RIGHT - 26, 361, 25, 57, { size: 7.5, rotation: 90 });
   for (const y of [375, 389, 404]) line(X, y, RIGHT - 27, y);
   row([['مساحت طبق سند:', data.deedArea, 66], ['وضعیت سند:', data.deedStatus, 53],
     ['شماره سند اعیان:', data.buildingDeedNumber, 77]], X + 76, 360, W - 104, 15);
@@ -112,7 +112,7 @@ export function visitReport(data, illustrations) {
 
   box(X, 420, W, 86);
   line(RIGHT - 27, 420, RIGHT - 27, 506);
-  centered('مشخصات\nفنی', RIGHT - 26, 421, 25, 84, { size: 6.2 });
+  centered('مشخصات فنی', RIGHT - 26, 421, 25, 84, { size: 7.5, rotation: 90 });
   const technical = [
     [['وضعیت ملک:', data.propertyStatus, 57], ['محدوده:', data.boundary, 37], ['نوع گلخانه:', data.greenhouseType, 54]],
     [['نوع مالکیت:', data.ownership, 54], ['نوع حصار:', data.fence, 47], ['مساحت گلخانه:', data.greenhouseArea, 57]],

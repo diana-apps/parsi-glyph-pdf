@@ -1,6 +1,6 @@
 export type PositionedElement =
   | { type: 'text'; value: string; x: number; y: number; width: number; height: number;
-      size: number; align?: 'left' | 'center' | 'right'; bold?: boolean; direction?: 'rtl' | 'ltr' }
+      size: number; align?: 'left' | 'center' | 'right'; bold?: boolean; direction?: 'rtl' | 'ltr'; rotation?: 90 }
   | { type: 'line'; x: number; y: number; x2: number; y2: number; weight: number }
   | { type: 'image'; data: Uint8Array; format: 'png' | 'jpeg'; x: number; y: number;
       width: number; height: number };
@@ -34,8 +34,11 @@ export function validatePositioned(document: PositionedPdfDocument): void {
       if (item.type === 'image' && item.format !== 'png' && item.format !== 'jpeg') {
         throw new TypeError('Unsupported image format');
       }
-      if (item.type === 'text' && (!Number.isFinite(item.size) || item.size <= 0)) {
-        throw new RangeError('Invalid font size');
+      if (item.type === 'text') {
+        if (!Number.isFinite(item.size) || item.size <= 0) throw new RangeError('Invalid font size');
+        if (item.rotation !== undefined && (item.rotation !== 90 || item.value.includes('\n'))) {
+          throw new RangeError('Rotated text must be a single line rotated by 90 degrees');
+        }
       }
     }
   }

@@ -116,12 +116,23 @@ export async function createPdfRenderer(assets: PdfAssets = {}) {
             images.set(path, item.data);
             return `${at} image("${path}", width: ${item.width}pt, height: ${item.height}pt, fit: "stretch"))`;
           }
-          const value = mark ? markedText(item.value, markers, groups) : text(item.value);
+          const vertical = item.rotation === 90;
+          let value = text(item.value);
+          if (mark && vertical && item.value.trim()) {
+            const group = groups.push(item.value) - 1;
+            const index = markers.push({ group, offset: 0, value: item.value, vertical: true }) - 1;
+            value = `link("${markerUrl(index)}", ${value})`;
+          } else if (mark) {
+            value = markedText(item.value, markers, groups);
+          }
           const align = item.align === 'left' ? 'left' : item.align === 'center' ? 'center' : 'right';
           const direction = item.direction === 'ltr' ? 'ltr' : 'rtl';
           const weight = item.bold ? 'bold' : 'regular';
-          return `${at} block(width: ${item.width}pt, height: ${item.height}pt, spacing: 0pt,
-  align(${align} + horizon, text(size: ${item.size}pt, weight: "${weight}", dir: ${direction}, ${value}))))`;
+          const boxWidth = vertical ? item.height : item.width;
+          const boxHeight = vertical ? item.width : item.height;
+          const box = `block(width: ${boxWidth}pt, height: ${boxHeight}pt, spacing: 0pt,
+  align(${align} + horizon, text(size: ${item.size}pt, weight: "${weight}", dir: ${direction}, ${value})))`;
+          return `${at} ${vertical ? `rotate(-90deg, reflow: true, ${box})` : box})`;
         }).join('\n')).join('\n#pagebreak()\n');
         return [
           `#set document(title: ${JSON.stringify(document.title)})`,

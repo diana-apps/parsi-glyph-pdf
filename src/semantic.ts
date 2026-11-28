@@ -14,6 +14,7 @@ export interface TextMarker {
   group: number;
   offset: number;
   value: string;
+  vertical?: boolean;
 }
 
 interface Bounds {
@@ -28,6 +29,7 @@ interface Fragment extends Bounds, TextMarker {}
 interface Line extends Bounds {
   group: number;
   text: string;
+  vertical?: boolean;
 }
 
 export function markerUrl(index: number): string {
@@ -48,11 +50,13 @@ function readLines(measured: PDFDocument, markers: TextMarker[], groups: string[
       const rect = annotation?.lookupMaybe(name('Rect'), PDFArray);
       if (!marker || !rect) throw new Error('Invalid PDF text measurement');
       const [left, bottom, right, top] = rect.asArray().map(value => (value as PDFNumber).asNumber());
-      const key = `${markerIndex}:${bottom}`;
+      const key = marker.vertical ? String(markerIndex) : `${markerIndex}:${bottom}`;
       const previous = fragments.get(key);
       if (previous) {
         previous.left = Math.min(previous.left, left);
         previous.right = Math.max(previous.right, right);
+        previous.bottom = Math.min(previous.bottom, bottom);
+        previous.top = Math.max(previous.top, top);
       } else if (right > left && top > bottom) {
         fragments.set(key, { ...marker, left, right, bottom, top });
       }
@@ -75,6 +79,7 @@ function readLines(measured: PDFDocument, markers: TextMarker[], groups: string[
         lines.push({
           group,
           text: groups[group].slice(first.offset, last.offset + last.value.length),
+          vertical: first.vertical,
           left: Math.min(...row.map(fragment => fragment.left)),
           right: Math.max(...row.map(fragment => fragment.right)),
           bottom: first.bottom,
@@ -174,9 +179,14 @@ export async function reattachText(
       });
 
       const actual = hex(textForActualText(line.text, rtl >= ltr));
-      const fontSize = (line.top - line.bottom) * 0.69;
-      const span = (line.right - line.left) / (fontSize * codes.length) * 100;
-      return `/Span << /ActualText <FEFF${actual}> >> BDC BT /ParsiText ${fontSize.toFixed(4)} Tf ${span.toFixed(4)} Tz 3 Tr 1 0 0 1 ${line.left.toFixed(4)} ${(line.bottom + 0.32 * fontSize).toFixed(4)} Tm <${codes.join('')}> Tj ET EMC`;
+      const boxWidth = line.right - line.left;
+      const boxHeight = line.top - line.bottom;
+      const fontSize = (line.vertical ? boxWidth : boxHeight) * 0.69;
+      const span = (line.vertical ? boxHeight : boxWidth) / (fontSize * codes.length) * 100;
+      const position = line.vertical
+        ? `0 1 -1 0 ${(line.right - 0.32 * fontSize).toFixed(4)} ${line.bottom.toFixed(4)}`
+        : `1 0 0 1 ${line.left.toFixed(4)} ${(line.bottom + 0.32 * fontSize).toFixed(4)}`;
+      return `/Span << /ActualText <FEFF${actual}> >> BDC BT /ParsiText ${fontSize.toFixed(4)} Tf ${span.toFixed(4)} Tz 3 Tr ${position} Tm <${codes.join('')}> Tj ET EMC`;
     }).join('\n');
     font.set(name('ToUnicode'), pdf.context.register(pdf.context.flateStream(cmap(entries))));
     fonts.set(name('ParsiText'), pdf.context.register(font));
