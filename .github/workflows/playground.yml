@@ -30,7 +30,7 @@ jobs:
         env:
           CHROME_BIN: /usr/bin/google-chrome
         run: npm run test:playground
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5.0.0
         if: matrix.node == 26
         with:
           path: playground/dist
