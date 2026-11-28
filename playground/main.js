@@ -1,4 +1,6 @@
 import './style.css';
+import { installPageEditor } from './page-editor.js';
+import { installContentEditor } from './content-editor.js';
 import { defaultTable, installTableEditor } from './table-editor.js';
 import {
   applyTemplateStage, captureSignature, createPdfRenderer, PAGE_SIZES, resolvePdfTemplate,
@@ -18,7 +20,23 @@ let hasInk = false;
 let previewUrl;
 let imported;
 const templateInputs = new Map();
-const sampleTables = [defaultTable()];
+const sampleBlocks = [
+  { type: 'paragraph', align: 'justify', kashida: true,
+    text: 'ملک {{property}} با شماره پرونده {{identifier}} و مساحت {{area}} مترمربع مورد بازدید قرار گرفت. اطلاعات و مدارک مربوط به وضعیت موجود و نتیجه بازدید برای بررسی در پرونده ثبت شد.' },
+  defaultTable(),
+  { type: 'image', field: 'signature', caption: 'امضای بازدید', maxWidth: 140, maxHeight: 44 },
+];
+const sampleStages = [
+  { id: 'register', title: 'ثبت اولیه', fields: [
+    { id: 'property', type: 'text', required: true, label: 'عنوان ملک' },
+    { id: 'identifier', type: 'text', required: true, label: 'شماره پرونده' },
+  ] },
+  { id: 'inspection', title: 'بازدید', fields: [
+    { id: 'area', type: 'number', required: true, label: 'مساحت' },
+    { id: 'signature', type: 'image', label: 'امضا' },
+  ] },
+];
+const getBlocks = () => imported?.blocks ?? sampleBlocks;
 let revision = 0;
 function markDirty() {
   revision++;
@@ -26,14 +44,21 @@ function markDirty() {
   field('status').classList.remove('text-error');
   field('download').classList.add('hidden');
 }
-const refreshTables = installTableEditor(field, () => imported?.blocks ?? sampleTables,
-  () => (imported ?? template()).stages.flatMap(stage => stage.fields), markDirty);
+const pageEditor = installPageEditor(field, PAGE_SIZES, markDirty);
+const refreshTables = installTableEditor(field, getBlocks,
+  () => (imported?.stages ?? sampleStages).flatMap(stage => stage.fields), markDirty);
+const refreshContent = installContentEditor(field, getBlocks, markDirty, table => {
+  setSection('table');
+  refreshTables(table);
+});
 
-function setSection(tables) {
-  field('document-settings').hidden = tables;
-  field('table-settings').hidden = !tables;
-  field('document-section').setAttribute('aria-pressed', String(!tables));
-  field('table-section').setAttribute('aria-pressed', String(tables));
+function setSection(active, refresh = true) {
+  if (refresh && active === 'content') refreshContent();
+  if (refresh && active === 'table') refreshTables();
+  for (const kind of ['document', 'layout', 'content', 'table']) {
+    field(kind + '-settings').hidden = kind !== active;
+    field(kind + '-section').setAttribute('aria-pressed', String(kind === active));
+  }
 }
 function setMode(preview) {
   field('workspace').dataset.mode = preview ? 'preview' : 'edit';
@@ -41,16 +66,22 @@ function setMode(preview) {
   field('edit-mode').setAttribute('aria-pressed', String(!preview));
   field('preview-mode').setAttribute('aria-pressed', String(preview));
 }
-field('document-section').addEventListener('click', () => setSection(false));
-field('table-section').addEventListener('click', () => setSection(true));
+for (const name of ['document', 'layout', 'content', 'table']) {
+  field(name + '-section').addEventListener('click', () => setSection(name));
+}
 field('edit-mode').addEventListener('click', () => setMode(false));
 field('preview-mode').addEventListener('click', () => {
   if (!form.reportValidity()) return;
   void generate().then(ready => { if (ready) setMode(true); });
 });
-form.addEventListener('invalid', () => {
+form.addEventListener('invalid', event => {
   setMode(false);
-  setSection(false);
+  if (field('table-settings').contains(event.target)) {
+    setSection('table', false);
+    field('table-settings').querySelector('details').open = true;
+  } else {
+    setSection('document');
+  }
 }, true);
 form.addEventListener('input', event => {
   if (field('document-settings').contains(event.target)) markDirty();
@@ -96,39 +127,13 @@ field('clear-signature').addEventListener('click', () => {
   field('signature-file').value = '';
 });
 field('signature-file').addEventListener('change', clearInk);
-field('justify').addEventListener('change', () => {
-  field('kashida').disabled = !field('justify').checked;
-});
-
 function template() {
-  const size = field('paper').value;
-  const orientation = field('orientation').value;
-  const width = PAGE_SIZES[size][orientation === 'landscape' ? 1 : 0] - 80;
-  const band = (value, height) => ({
-    height,
-    elements: [{ type: 'text', x: 0, y: 0, width, height, size: 9, value }],
-  });
   return {
     version: 1,
-    title: 'گزارش بازدید {{property}}',
-    stages: [
-      { id: 'register', title: 'ثبت اولیه', fields: [
-        { id: 'property', type: 'text', required: true, label: 'عنوان ملک' },
-        { id: 'identifier', type: 'text', required: true, label: 'شماره پرونده' },
-      ] },
-      { id: 'inspection', title: 'بازدید', fields: [
-        { id: 'area', type: 'number', required: true, label: 'مساحت' },
-        { id: 'signature', type: 'image', label: 'امضا' },
-      ] },
-    ],
-    page: { size, orientation, margin: 40, pageNumbers: field('numbers').checked,
-      header: band('دبیرخانه شهرسازی · {{identifier}}', 22), footer: band('گزارش بازدید ملک', 18) },
-    blocks: [
-      { type: 'paragraph', text: field('body-text').value, align: field('justify').checked ? 'justify' : 'right',
-        kashida: field('justify').checked && field('kashida').checked },
-      ...sampleTables,
-      { type: 'image', field: 'signature', caption: 'امضای بازدید', maxWidth: 140, maxHeight: 44 },
-    ],
+    stages: sampleStages,
+    ...imported,
+    ...pageEditor.read(),
+    blocks: getBlocks(),
   };
 }
 
@@ -208,9 +213,10 @@ templateFile.addEventListener('change', async () => {
     for (const input of sample.querySelectorAll('input, select, textarea')) input.disabled = true;
     imported = source;
     revision++;
+    pageEditor.load(source);
     refreshTables();
     setMode(false);
-    setSection(false);
+    setSection('document');
     if (previewUrl) {
       URL.revokeObjectURL(previewUrl);
       previewUrl = undefined;
@@ -236,7 +242,7 @@ async function generate() {
   status.textContent = 'در حال ساخت سند…';
   status.classList.remove('text-error');
   try {
-    const source = imported ?? template();
+    const source = template();
     const values = await readValues(source);
     const resolved = resolvePdfTemplate(source, values);
     const bytes = await (await renderer).render(resolved);
@@ -267,7 +273,7 @@ form.addEventListener('submit', event => {
   void generate();
 });
 field('export-template').addEventListener('click', () => {
-  const url = URL.createObjectURL(new Blob([JSON.stringify(imported ?? template(), null, 2)], { type: 'application/json' }));
+  const url = URL.createObjectURL(new Blob([JSON.stringify(template(), null, 2)], { type: 'application/json' }));
   const link = document.createElement('a');
   link.href = url;
   link.download = 'property-visit-template.json';

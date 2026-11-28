@@ -80,3 +80,24 @@ test('stretches justified lines with safe kashida while preserving original copi
   const stretched = await renderer.render({ ...source, blocks: [{ ...source.blocks[0], kashida: true }] });
   assert.ok(await countGlyphs(stretched, true) > await countGlyphs(spaced), 'kashida should add drawn glyphs');
 });
+
+test('positions weighted table columns and preserves a separator in a JSON template', async () => {
+  const table = { type: 'table', headers: ['اول', 'دوم'], rows: [['گل', 'آب']],
+    widthPercent: 60, align: 'left', columnWeights: [2, 1] };
+  const template = { version: 1, title: 'آزمایش', stages: [], page: { size: [400, 500], margin: 30 },
+    blocks: [{ type: 'rule' }, table] };
+  const bytes = await renderer.render(resolvePdfTemplate(template, {}));
+  await inspect(bytes, async pdf => {
+    const page = await pdf.getPage(1);
+    const { items } = await page.getTextContent();
+    const headerX = text => {
+      const item = items.find(item => item.str === text);
+      assert.ok(item);
+      return item.transform[4] + item.width;
+    };
+    assert.ok(Math.abs(headerX('اول') - 228) < 2);
+    assert.ok(Math.abs(headerX('دوم') - 92) < 2);
+  });
+  await assert.rejects(renderer.render({ ...template, blocks: [{ ...table, widthPercent: 2 }] }), /too narrow/);
+  await assert.rejects(renderer.render({ ...template, blocks: [{ ...table, columnWeights: [1] }] }), /column weights/);
+});

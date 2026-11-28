@@ -131,7 +131,7 @@ export function resolvePdfTemplate(
       const image = resolveImage(field);
       return image ? [{ ...layout, ...image, caption: caption === undefined ? undefined : resolveText(caption) }] : [];
     }
-    return [{ ...block, text: resolveText(block.text) }];
+    return block.type === 'rule' ? [block] : [{ ...block, text: resolveText(block.text) }];
   });
   let page: PdfPageOptions | undefined;
   if (template.page) {

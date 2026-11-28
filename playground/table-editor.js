@@ -43,8 +43,9 @@ export function installTableEditor(field, getBlocks, getFields, onChange) {
     return result;
   }
 
-  function refresh() {
+  function refresh(show = undefined) {
     const available = tables();
+    if (show) selected = available.indexOf(show);
     selected = Math.max(0, Math.min(selected, available.length - 1));
     select.replaceChildren(...available.map((entry, i) => new Option(
       'جدول ' + number.format(i + 1) + (entry.headers[0] ? ' · ' + entry.headers[0] : ''), String(i),
@@ -67,6 +68,26 @@ export function installTableEditor(field, getBlocks, getFields, onChange) {
       return;
     }
     const current = table();
+    field('table-width').value = current.widthPercent ?? 100;
+    field('table-align').value = current.align ?? 'right';
+    const weights = current.columnWeights ?? current.headers.map(() => 1);
+    field('column-weights').replaceChildren(...weights.map((weight, index) => {
+      const wrapper = document.createElement('label');
+      wrapper.className = 'grid gap-1 text-xs';
+      const input = document.createElement('input');
+      input.className = 'input input-sm w-full';
+      input.type = 'number';
+      input.min = '0.01';
+      input.step = 'any';
+      input.value = weight;
+      input.addEventListener('input', () => {
+        weights[index] = input.valueAsNumber || 1;
+        current.columnWeights = weights;
+        onChange();
+      });
+      wrapper.append('ستون ' + number.format(index + 1), input);
+      return wrapper;
+    }));
     const renderRow = (values, rowIndex) => {
       const row = document.createElement('tr');
       const heading = rowIndex === undefined;
@@ -98,6 +119,7 @@ export function installTableEditor(field, getBlocks, getFields, onChange) {
         td.append(input);
         if (heading) td.append(button('حذف ستون ' + cellLabel, '×', () => {
           current.headers.splice(column, 1);
+          current.columnWeights?.splice(column, 1);
           for (const entry of current.rows) entry.splice(column, 1);
           changed(field('add-column'));
         }, values.length === 1));
@@ -151,9 +173,18 @@ export function installTableEditor(field, getBlocks, getFields, onChange) {
   });
   field('add-column').addEventListener('click', () => {
     table().headers.push('عنوان ستون');
+    table().columnWeights?.push(1);
     for (const row of table().rows) row.push('');
     changed();
     field('table-head').querySelector('th:last-child input')?.focus();
+  });
+  field('table-width').addEventListener('input', event => {
+    table().widthPercent = event.target.valueAsNumber || 100;
+    onChange();
+  });
+  field('table-align').addEventListener('change', event => {
+    table().align = event.target.value;
+    onChange();
   });
   insert.addEventListener('click', () => insertText(cell, '{{' + placeholders.value + '}}'));
   field('paste-table').addEventListener('click', () => {

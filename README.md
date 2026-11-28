@@ -111,3 +111,9 @@ PDF preview modes use the same template, and imported tables are editable.
 The GitHub Pages workflow builds and tests the demo on pushes to
 `codex/rtl-pdf-text` and publishes the static output. The npm release checks
 run separately.
+
+The playground's page layout panel edits the title, repeated margin text, and
+the page number alignment and format. The content panel inserts and reorders
+headings, paragraphs, tables, and horizontal separators. Flowing PDF tables
+accept `widthPercent` (percentage of the printable width), `align`, and
+`columnWeights` (relative widths in the same order as the header cells).

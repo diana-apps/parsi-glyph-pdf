@@ -33,32 +33,47 @@
       </nav>
       <div id="workspace" class="workspace mt-4 grid items-start gap-4">
         <form id="document-form" class="min-w-0 overflow-hidden rounded-box border border-base-300 bg-base-100">
-          <div class="editor-switch flex gap-2 border-b border-base-300 px-4 py-3" role="group" aria-label="بخش ویرایش">
-            <button id="document-section" type="button" class="btn btn-sm btn-ghost" aria-pressed="true">مشخصات سند</button>
-            <button id="table-section" type="button" class="btn btn-sm btn-ghost" aria-pressed="false">جدول‌ها</button>
+          <div class="editor-switch flex flex-wrap gap-2 border-b border-base-300 px-4 py-3" role="group" aria-label="بخش ویرایش">
+            <button id="document-section" aria-controls="document-settings" type="button" class="btn btn-sm btn-ghost" aria-pressed="true">مشخصات سند</button>
+            <button id="layout-section" aria-controls="layout-settings" type="button" class="btn btn-sm btn-ghost" aria-pressed="false">صفحه‌آرایی</button>
+            <button id="content-section" aria-controls="content-settings" type="button" class="btn btn-sm btn-ghost" aria-pressed="false">محتوای سند</button>
+            <button id="table-section" aria-controls="table-settings" type="button" class="btn btn-sm btn-ghost" aria-pressed="false">جدول‌ها</button>
           </div>
           <div class="p-4 sm:p-5" id="document-settings">
-          <div id="sample-settings" class="space-y-5">
-            <fieldset class="grid gap-3">
-              <legend class="mb-3 font-bold">مشخصات پرونده</legend>
-              <label class="grid gap-1 text-sm" for="property">عنوان ملک
-                <input class="input w-full" id="property" required value="ملک آزمایشی فرهنگیان">
-              </label>
-              <div class="grid grid-cols-2 gap-2">
-                <label class="grid gap-1 text-sm" for="identifier">شماره پرونده
-                  <input class="input w-full" id="identifier" required value="ABC-123">
+            <div id="sample-settings" class="space-y-5">
+              <fieldset class="grid gap-3">
+                <legend class="mb-3 font-bold">مشخصات پرونده</legend>
+                <label class="grid gap-1 text-sm" for="property">عنوان ملک
+                  <input class="input w-full" id="property" required value="ملک آزمایشی فرهنگیان">
                 </label>
-                <label class="grid gap-1 text-sm" for="area">مساحت (مترمربع)
-                  <input class="input w-full" id="area" type="number" min="0" step="any" required value="217.75">
-                </label>
-              </div>
-            </fieldset>
+                <div class="grid grid-cols-2 gap-2">
+                  <label class="grid gap-1 text-sm" for="identifier">شماره پرونده
+                    <input class="input w-full" id="identifier" required value="ABC-123">
+                  </label>
+                  <label class="grid gap-1 text-sm" for="area">مساحت (مترمربع)
+                    <input class="input w-full" id="area" type="number" min="0" step="any" required value="217.75">
+                  </label>
+                </div>
+              </fieldset>
 
-            <fieldset class="grid gap-3 border-t border-base-300 pt-3">
-              <legend class="px-1 font-bold">تنظیم سند</legend>
+              <fieldset class="grid gap-2 border-t border-base-300 pt-3">
+                <legend class="px-1 font-bold">امضای تصویری</legend>
+                <canvas id="signature" width="640" height="180" class="h-24 w-full touch-none rounded-field border border-dashed border-base-300" aria-label="محل کشیدن امضا"></canvas>
+                <div class="flex flex-wrap items-center gap-2">
+                  <button class="btn btn-sm" type="button" id="clear-signature">پاک کردن امضا</button>
+                  <label class="btn btn-sm"><span>انتخاب تصویر امضا</span>
+                    <input class="sr-only" type="file" id="signature-file" accept="image/png,image/jpeg">
+                  </label>
+                </div>
+              </fieldset>
+            </div>
+            <div id="template-settings" class="hidden space-y-5"></div>
+          </div>
+          <section id="layout-settings" class="space-y-5 p-4 sm:p-5" hidden aria-labelledby="layout-heading">
+            <h2 id="layout-heading" class="font-bold">صفحه‌آرایی</h2>
               <div class="grid grid-cols-2 gap-2">
                 <label class="grid gap-1 text-sm" for="paper">اندازه کاغذ
-                  <select class="select w-full" id="paper"><option>A4</option><option>A5</option><option>A3</option></select>
+                  <select class="select w-full" id="paper"><option>A4</option><option>A5</option><option>A3</option><option value="custom">سفارشی</option></select>
                 </label>
                 <label class="grid gap-1 text-sm" for="orientation">جهت صفحه
                   <select class="select w-full" id="orientation">
@@ -66,29 +81,48 @@
                   </select>
                 </label>
               </div>
-              <label class="grid gap-1 text-sm" for="body-text">متن سند
-                <textarea class="textarea min-h-24 w-full" id="body-text" required>ملک {{property}} با شماره پرونده {{identifier}} و مساحت {{area}} مترمربع مورد بازدید قرار گرفت. اطلاعات و مدارک مربوط به وضعیت موجود و نتیجه بازدید برای بررسی در پرونده ثبت شد.</textarea>
-              </label>
-              <div class="flex flex-wrap gap-x-4 gap-y-2">
-                <label class="flex items-center gap-2 text-sm"><input class="checkbox checkbox-sm" type="checkbox" id="justify" checked> تراز دوطرفه</label>
-                <label class="flex items-center gap-2 text-sm"><input class="checkbox checkbox-sm" type="checkbox" id="kashida" checked> کشیده‌نویسی</label>
-                <label class="flex items-center gap-2 text-sm"><input class="checkbox checkbox-sm" type="checkbox" id="numbers" checked> شماره صفحات</label>
-              </div>
-            </fieldset>
-
-            <fieldset class="grid gap-2 border-t border-base-300 pt-3">
-              <legend class="px-1 font-bold">امضای تصویری</legend>
-              <canvas id="signature" width="640" height="180" class="h-24 w-full touch-none rounded-field border border-dashed border-base-300" aria-label="محل کشیدن امضا"></canvas>
-              <div class="flex flex-wrap items-center gap-2">
-                <button class="btn btn-sm" type="button" id="clear-signature">پاک کردن امضا</button>
-                <label class="btn btn-sm"><span>انتخاب تصویر امضا</span>
-                  <input class="sr-only" type="file" id="signature-file" accept="image/png,image/jpeg">
+            <label class="grid gap-1 text-sm" for="document-title">عنوان اصلی سند
+              <input id="document-title" class="input w-full" value="گزارش بازدید {{property}}">
+            </label>
+            <label class="grid gap-1 text-sm" for="header-text">متن سربرگ
+              <textarea id="header-text" class="textarea min-h-16 w-full" rows="2">دبیرخانه شهرسازی · {{identifier}}</textarea>
+            </label>
+            <label class="grid gap-1 text-sm" for="footer-text">متن پاورقی
+              <textarea id="footer-text" class="textarea min-h-16 w-full" rows="2">گزارش بازدید ملک</textarea>
+            </label>
+            <fieldset class="grid gap-3 border-t border-base-300 pt-3">
+              <legend class="px-1 text-sm font-bold">شمارهٔ صفحه</legend>
+              <label class="flex items-center gap-2 text-sm"><input id="numbers" type="checkbox" class="checkbox checkbox-sm" checked> نمایش شمارهٔ صفحه</label>
+              <div id="number-options" class="grid gap-3">
+                <label class="grid gap-1 text-sm" for="number-align">جای شمارهٔ صفحه
+                  <select class="select w-full" id="number-align">
+                    <option value="right">راست</option><option value="center" selected>وسط</option><option value="left">چپ</option>
+                  </select>
                 </label>
+                <label class="grid gap-1 text-sm" for="number-template">الگوی شمارهٔ صفحه
+                  <input class="input w-full" id="number-template" value="صفحه {{page}} از {{pages}}" aria-describedby="number-hint">
+                </label>
+                <p id="number-hint" class="text-xs text-base-content/70"><bdi>{{page}}</bdi> شمارهٔ صفحه و <bdi>{{pages}}</bdi> تعداد صفحات است.</p>
+                <div class="flex flex-wrap gap-2" id="number-presets">
+                  <button type="button" class="btn btn-xs" data-format="صفحه {{page}} از {{pages}}">صفحه ۲ از ۴</button>
+                  <button type="button" class="btn btn-xs" data-format="{{page}} / {{pages}}">۲ / ۴</button>
+                  <button type="button" class="btn btn-xs" data-format="{{page}}">۲</button>
+                </div>
+                <output id="number-example" class="number-example" aria-live="polite"></output>
               </div>
             </fieldset>
-          </div>
-          <div id="template-settings" class="hidden space-y-5"></div>
-          </div>
+          </section>
+          <section id="content-settings" class="space-y-4 p-4 sm:p-5" hidden aria-labelledby="content-heading">
+            <h2 id="content-heading" class="font-bold">محتوای سند</h2>
+            <div class="flex flex-wrap gap-2" id="block-toolbar" aria-label="افزودن بخش">
+              <button type="button" class="btn btn-sm btn-primary btn-soft" data-block="paragraph">افزودن متن</button>
+              <button type="button" class="btn btn-sm" data-block="heading">افزودن عنوان</button>
+              <button type="button" class="btn btn-sm" data-block="table">افزودن جدول</button>
+              <button type="button" class="btn btn-sm" data-block="rule">افزودن خط جداکننده</button>
+            </div>
+            <ol id="document-blocks" class="grid gap-2"></ol>
+            <div id="block-settings" class="grid gap-3 border-t border-base-300 pt-4"></div>
+          </section>
           <section id="table-settings" class="space-y-4 p-4 sm:p-5" hidden aria-labelledby="table-heading">
             <div class="flex flex-wrap items-start justify-between gap-2">
               <div><h2 id="table-heading" class="font-bold">ویرایش جدول</h2>
@@ -105,6 +139,21 @@
                 <button id="add-column" class="btn btn-sm" type="button">افزودن ستون</button>
                 <button id="remove-table" class="btn btn-sm btn-ghost" type="button">حذف جدول</button>
               </div>
+              <details class="rounded-field border border-base-300 p-3">
+                <summary class="cursor-pointer text-sm font-semibold">اندازه و تراز جدول در PDF</summary>
+                <div class="mt-3 grid grid-cols-2 gap-2">
+                  <label class="grid gap-1 text-xs" for="table-width">عرض جدول (درصد فضای چاپ)
+                    <input type="number" id="table-width" class="input input-sm w-full" min="0.01" max="100" step="any">
+                  </label>
+                  <label class="grid gap-1 text-xs" for="table-align">تراز جدول
+                    <select class="select select-sm w-full" id="table-align">
+                      <option value="right">راست</option><option value="center">وسط</option><option value="left">چپ</option>
+                    </select>
+                  </label>
+                </div>
+                <p class="mt-3 text-xs text-base-content/65">عرض نسبی ستون‌ها</p>
+                <div id="column-weights" class="mt-2 grid grid-cols-3 gap-2"></div>
+              </details>
               <div class="cell-grid overflow-x-auto rounded-field border border-base-300" tabindex="0" aria-label="سلول‌های جدول">
                 <table class="table table-sm table-pin-rows"><thead id="table-head"></thead><tbody id="table-body"></tbody></table>
               </div>

@@ -18,7 +18,9 @@ export interface HarfBuzzAssets {
 export type PdfBlock =
   | { type: 'heading'; text: string }
   | { type: 'paragraph'; text: string; align?: 'left' | 'center' | 'right' | 'justify'; kashida?: boolean }
-  | { type: 'table'; headers: readonly string[]; rows: readonly (readonly string[])[] }
+  | { type: 'rule' }
+  | { type: 'table'; headers: readonly string[]; rows: readonly (readonly string[])[];
+      widthPercent?: number; align?: 'left' | 'center' | 'right'; columnWeights?: readonly number[] }
   | { type: 'image'; data: Uint8Array; format: 'png' | 'jpeg'; caption?: string;
       maxWidth?: number; maxHeight?: number; align?: 'left' | 'center' | 'right' };
 
@@ -590,7 +592,9 @@ export async function createHarfBuzzPdfRenderer(assets: HarfBuzzAssets = {}) {
         y -= size * 0.45;
       }
 
-      function table({ headers, rows }: Extract<PdfBlock, { type: 'table' }>) {
+      function table({
+        headers, rows, widthPercent = 100, align = 'right', columnWeights = headers.map(() => 1),
+      }: Extract<PdfBlock, { type: 'table' }>) {
         if (!headers.length || rows.some(row => row.length !== headers.length)) {
           throw new TypeError('Every row must have the same number of cells as the header');
         }
@@ -598,30 +602,45 @@ export async function createHarfBuzzPdfRenderer(assets: HarfBuzzAssets = {}) {
         const size = 10;
         const leading = 14;
         const inset = 6;
-        const column = contentWidth / headers.length;
-        const innerWidth = column - inset * 2;
-        if (innerWidth < size) throw new RangeError('Too many columns for the page width');
+        if (!Number.isFinite(widthPercent) || widthPercent <= 0 || widthPercent > 100 ||
+            columnWeights.length !== headers.length || columnWeights.some(value => !Number.isFinite(value) || value <= 0)) {
+          throw new RangeError('Invalid table width or column weights');
+        }
+        const tableWidth = contentWidth * widthPercent / 100;
+        const totalWeight = columnWeights.reduce((total, value) => total + value, 0);
+        if (!Number.isFinite(totalWeight)) throw new RangeError('Invalid total column weight');
+        const widths = columnWeights.map(weight => weight / totalWeight * tableWidth);
+        if (widths.some(column => column - inset * 2 < size)) {
+          throw new RangeError('A table column is too narrow for the selected page and width');
+        }
+        const left = margin + (contentWidth - tableWidth) * (align === 'left' ? 0 : align === 'center' ? 0.5 : 1);
+        const right = left + tableWidth;
+        const edges = [right];
+        for (const column of widths) edges.push(edges[edges.length - 1] - column);
         const segmenter = new Intl.Segmenter(lang, { granularity: 'grapheme' });
 
         function shapeCells(row: readonly string[], encoding: FontEncoding) {
-          const maxUnits = innerWidth * encoding.font.face.upem / size;
           const shape = (text: string) => shapeLine(text, lang, encoding.font, contentOrder);
-          return row.map(value => shapeText(value, innerWidth, size, encoding).flatMap(line => {
-            if (line.advance <= maxUnits) return [line];
-            // Break unspaced identifiers at grapheme boundaries inside the cell.
-            const parts: ShapedLine[] = [];
-            let current = shape('');
-            for (const { segment } of segmenter.segment(line.text)) {
-              const candidate = shape(current.text + segment);
-              if (current.text && candidate.advance > maxUnits) {
-                parts.push(current);
-                current = shape(segment);
-              } else {
-                current = candidate;
+          return row.map((value, index) => {
+            const innerWidth = widths[index] - inset * 2;
+            const maxUnits = innerWidth * encoding.font.face.upem / size;
+            return shapeText(value, innerWidth, size, encoding).flatMap(line => {
+              if (line.advance <= maxUnits) return [line];
+              // Break unspaced identifiers at grapheme boundaries inside the cell.
+              const parts: ShapedLine[] = [];
+              let current = shape('');
+              for (const { segment } of segmenter.segment(line.text)) {
+                const candidate = shape(current.text + segment);
+                if (current.text && candidate.advance > maxUnits) {
+                  parts.push(current);
+                  current = shape(segment);
+                } else {
+                  current = candidate;
+                }
               }
-            }
-            return [...parts, current];
-          }));
+              return [...parts, current];
+            });
+          });
         }
 
         function numberOfLines(cells: ShapedLine[][]) {
@@ -630,19 +649,17 @@ export async function createHarfBuzzPdfRenderer(assets: HarfBuzzAssets = {}) {
 
         function drawRow(cells: ShapedLine[][], encoding: FontEncoding, start: number, count: number) {
           const bottom = y - (inset * 2 + count * leading);
-          const right = width - margin;
           for (const edge of [y, bottom]) {
-            page.drawLine({ start: { x: margin, y: edge }, end: { x: right, y: edge }, thickness: 0.5 });
+            page.drawLine({ start: { x: left, y: edge }, end: { x: right, y: edge }, thickness: 0.5 });
           }
-          for (let index = 0; index <= cells.length; index++) {
-            const x = right - index * column;
+          for (const x of edges) {
             page.drawLine({ start: { x, y }, end: { x, y: bottom }, thickness: 0.5 });
           }
           // Preserve reading order across aligned cells on each baseline.
           for (let offset = 0; offset < count; offset++) {
             for (const [index, cell] of cells.entries()) {
               const line = cell[start + offset];
-              if (line) placeText(line, right - column * index - inset, y - inset - size - leading * offset, size, encoding);
+              if (line) placeText(line, edges[index] - inset, y - inset - size - leading * offset, size, encoding);
             }
           }
           y = bottom;
@@ -674,6 +691,14 @@ export async function createHarfBuzzPdfRenderer(assets: HarfBuzzAssets = {}) {
           }
         }
         y -= 10;
+      }
+
+      function rule() {
+        const height = 30;
+        if (y - height < pageBottom) addPage();
+        const baseline = y - 7;
+        page.drawLine({ start: { x: margin, y: baseline }, end: { x: width - margin, y: baseline }, thickness: 0.5 });
+        y -= height;
       }
 
       let imageNumber = 0;
@@ -713,6 +738,9 @@ export async function createHarfBuzzPdfRenderer(assets: HarfBuzzAssets = {}) {
             break;
           case 'paragraph':
             paragraph(block.text, 12, regular, block);
+            break;
+          case 'rule':
+            rule();
             break;
           case 'table':
             table(block);
