@@ -1,5 +1,8 @@
 import init, { TypstCompilerBuilder } from '@myriaddreamin/typst-ts-web-compiler';
+import { validatePositioned, type PositionedPdfDocument } from './positioned.js';
 import { markerUrl, reattachText, type TextMarker } from './semantic.js';
+
+export type { PositionedPdfDocument, PositionedElement } from './positioned.js';
 
 export type PdfBlock =
   | { type: 'heading' | 'paragraph'; text: string }
@@ -46,7 +49,91 @@ export async function createPdfRenderer(assets: PdfAssets = {}) {
   ]);
   await init({ module_or_path: wasm });
 
+  async function compileDocument(
+    source: (mark: boolean) => string,
+    images: Map<string, Uint8Array>,
+    markers: TextMarker[],
+    groups: string[],
+  ) {
+  const builder = new TypstCompilerBuilder();
+  try {
+    builder.set_dummy_access_model();
+    await builder.add_raw_font(regular);
+    await builder.add_raw_font(bold);
+  } catch (error) {
+    builder.free();
+    throw error;
+  }
+
+  // The WASM implementation consumes the builder when build() is called.
+  const compiler = await builder.build();
+  try {
+    const compile = (mark: boolean) => {
+      compiler.add_source('/document.typ', source(mark));
+      for (const [path, bytes] of images) compiler.map_shadow(path, bytes);
+      const { result, diagnostics } = compiler.compile('/document.typ', null, 'pdf', 2);
+      if (!(result instanceof Uint8Array)) {
+        throw new Error(`PDF generation failed: ${JSON.stringify(diagnostics ?? [])}`);
+      }
+      return result;
+    };
+    const rendered = compile(false);
+    const measurement = compile(true);
+    return await reattachText(rendered, measurement, markers, groups);
+  } finally {
+    compiler.free();
+  }
+  }
+
+  function markedText(value: string, markers: TextMarker[], groups: string[]) {
+    const group = groups.push(value) - 1;
+    const parts = [...value.matchAll(/\S+|\s+/gu)].map(match => {
+      const word = match[0];
+      if (/^\s/u.test(word)) return `#${text(word)}`;
+      const index = markers.push({ group, offset: match.index, value: word }) - 1;
+      return `#link("${markerUrl(index)}", ${text(word)})`;
+    });
+    return `[${parts.join('')}]`;
+  }
+
   return {
+    renderPositioned(document: PositionedPdfDocument): Promise<Uint8Array> {
+      validatePositioned(document);
+      const { width, height, lang = 'fa' } = document;
+      if (lang !== 'fa' && lang !== 'ar') throw new TypeError('lang must be fa or ar');
+
+      const images = new Map<string, Uint8Array>();
+      const markers: TextMarker[] = [];
+      const groups: string[] = [];
+      function source(mark: boolean): string {
+        const pages = document.pages.map((page, pageIndex) => page.map((item, itemIndex) => {
+          const at = `#place(left + top, dx: ${item.x}pt, dy: ${item.y}pt,`;
+          if (item.type === 'line') {
+            return `${at} line(end: (${item.x2 - item.x}pt, ${item.y2 - item.y}pt), stroke: ${item.weight}pt))`;
+          }
+          if (item.type === 'image') {
+            const path = `/positioned-${pageIndex}-${itemIndex}.${item.format}`;
+            images.set(path, item.data);
+            return `${at} image("${path}", width: ${item.width}pt, height: ${item.height}pt, fit: "stretch"))`;
+          }
+          const value = mark ? markedText(item.value, markers, groups) : text(item.value);
+          const align = item.align === 'left' ? 'left' : item.align === 'center' ? 'center' : 'right';
+          const direction = item.direction === 'ltr' ? 'ltr' : 'rtl';
+          const weight = item.bold ? 'bold' : 'regular';
+          return `${at} block(width: ${item.width}pt, height: ${item.height}pt, spacing: 0pt,
+  align(${align} + horizon, text(size: ${item.size}pt, weight: "${weight}", dir: ${direction}, ${value}))))`;
+        }).join('\n')).join('\n#pagebreak()\n');
+        return [
+          `#set document(title: ${JSON.stringify(document.title)})`,
+          `#set page(width: ${width}pt, height: ${height}pt, margin: 0pt)`,
+          `#set text(font: "Vazirmatn", lang: "${lang}", dir: rtl)`,
+          pages,
+        ].join('\n');
+      }
+
+      return compileDocument(source, images, markers, groups);
+    },
+
     async render(document: PdfDocument): Promise<Uint8Array> {
       const lang = document.lang ?? 'fa';
       if (lang !== 'fa' && lang !== 'ar') throw new TypeError('lang must be fa or ar');
@@ -55,18 +142,7 @@ export async function createPdfRenderer(assets: PdfAssets = {}) {
       const markers: TextMarker[] = [];
       const groups: string[] = [];
       function source(mark: boolean): string {
-        const renderText = mark
-          ? (value: string) => {
-              const group = groups.push(value) - 1;
-              const parts = [...value.matchAll(/\S+|\s+/gu)].map(match => {
-                const word = match[0];
-                if (/^\s/u.test(word)) return `#${text(word)}`;
-                const index = markers.push({ group, offset: match.index, value: word }) - 1;
-                return `#link("${markerUrl(index)}", ${text(word)})`;
-              });
-              return `[${parts.join('')}]`;
-            }
-          : text;
+        const renderText = mark ? (value: string) => markedText(value, markers, groups) : text;
         let imageNumber = 0;
         const body = document.blocks.map((block, index) => {
           switch (block.type) {
@@ -107,34 +183,7 @@ export async function createPdfRenderer(assets: PdfAssets = {}) {
         ].join('\n\n');
       }
 
-      const builder = new TypstCompilerBuilder();
-      try {
-        builder.set_dummy_access_model();
-        await builder.add_raw_font(regular);
-        await builder.add_raw_font(bold);
-      } catch (error) {
-        builder.free();
-        throw error;
-      }
-
-      // The WASM implementation consumes the builder when build() is called.
-      const compiler = await builder.build();
-      try {
-        const compile = (mark: boolean) => {
-          compiler.add_source('/document.typ', source(mark));
-          for (const [path, bytes] of images) compiler.map_shadow(path, bytes);
-          const { result, diagnostics } = compiler.compile('/document.typ', null, 'pdf', 2);
-          if (!(result instanceof Uint8Array)) {
-            throw new Error(`PDF generation failed: ${JSON.stringify(diagnostics ?? [])}`);
-          }
-          return result;
-        };
-        const rendered = compile(false);
-        const measurement = compile(true);
-        return await reattachText(rendered, measurement, markers, groups);
-      } finally {
-        compiler.free();
-      }
+      return compileDocument(source, images, markers, groups);
     },
   };
 }

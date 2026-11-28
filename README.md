@@ -72,3 +72,17 @@ date and email, and neither found the full clause containing `ABC Co.` and
 the parenthesized Persian text. The later version retained the zero-width
 non-joiner in Poppler extraction. A separate negative-control query is
 intentionally absent from both original documents.
+
+## Fixed-layout report comparison
+
+Both renderers accept a `PositionedPdfDocument` through `renderPositioned`.
+The layout uses PDF points from the top left and accepts text, rules, and PNG/JPEG images.
+The visit-report template in `examples/visit-report/layout.mjs` supplies the same
+one-page layout to both renderers. Build the package, then run the example with
+a local directory holding `data.json`, `logo.png`, `map.png`, `signature.png`
+and `footer.png`. The photographed report data and cropped images are local inputs.
+
+```sh
+npm run build
+node examples/visit-report/generate.mjs /path/to/input /path/to/output
+```

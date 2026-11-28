@@ -26,7 +26,7 @@
   },
   "scripts": {
     "build": "tsc && node scripts/copy-assets.mjs",
-    "test": "npm run build && node --test test/shaping.test.mjs test/render.test.mjs test/direct.test.mjs",
+    "test": "npm run build && node --test test/shaping.test.mjs test/render.test.mjs test/direct.test.mjs test/positioned.test.mjs",
     "test:release": "npm test && npm run test:browser && PARSI_DIRECT=1 node test/browser.mjs && node --test test/release.mjs test/direct-release.mjs",
     "prepublishOnly": "npm run test:release",
     "test:browser": "node test/browser.mjs",

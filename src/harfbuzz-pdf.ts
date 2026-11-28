@@ -1,8 +1,11 @@
 import createBidi from 'bidi-js';
 import * as hb from 'harfbuzzjs';
-import { PDFDocument, PDFName, PDFString, type PDFRef } from 'pdf-lib';
+import { PDFDocument, PDFName, PDFString, type PDFImage, type PDFRef } from 'pdf-lib';
+import { validatePositioned, type PositionedPdfDocument } from './positioned.js';
 import { textForActualText } from './pdf-text.js';
 import { createTrueTypeSubsetter } from './font-subset.js';
+
+export type { PositionedPdfDocument, PositionedElement } from './positioned.js';
 
 export interface HarfBuzzAssets {
   regular?: Uint8Array;
@@ -97,8 +100,10 @@ function shapeRun(text: string, level: number, lang: string, font: hb.Font): Run
   return { level, text, glyphs, advance };
 }
 
-function shapeLine(text: string, lang: string, font: hb.Font, contentOrder: 'logical' | 'visual') {
-  const { levels } = bidi.getEmbeddingLevels(text, 'rtl');
+function shapeLine(
+  text: string, lang: string, font: hb.Font, contentOrder: 'logical' | 'visual', direction: 'rtl' | 'ltr' = 'rtl',
+) {
+  const { levels } = bidi.getEmbeddingLevels(text, direction);
   const runs: Run[] = [];
   for (const token of text.matchAll(/\S+|\s+/gu)) {
     const offset = token.index;
@@ -322,14 +327,86 @@ export async function createHarfBuzzPdfRenderer(assets: HarfBuzzAssets = {}) {
     assets.subsetWasm ?? loadAsset(subsetUrl),
   ]);
   const subset = await createTrueTypeSubsetter(subsetWasm);
+  function fonts() {
+    return {
+      regular: createFontEncoding(regularBytes, 'PRSGPH+Vazirmatn-Regular', 'PR', subset),
+      bold: createFontEncoding(boldBytes, 'PRSGPB+Vazirmatn-Bold', 'PB', subset),
+    };
+  }
+
+  function lineStream(lines: RenderedLine[]) {
+    const directions = lines.flatMap(line => Array.from(line.text, char => bidi.getBidiCharTypeName(char)));
+    const rtl = directions.filter(direction => direction === 'R' || direction === 'AL').length;
+    const ltr = directions.filter(direction => direction === 'L').length;
+    return lines.map(line => emitLine(line, rtl >= ltr)).join('\n');
+  }
+
   return {
+    async renderPositioned(document: PositionedPdfDocument): Promise<Uint8Array> {
+      validatePositioned(document);
+      const { width, height, lang = 'fa' } = document;
+      if (lang !== 'fa' && lang !== 'ar') throw new TypeError('lang must be fa or ar');
+
+      const pdf = await PDFDocument.create();
+      pdf.setTitle(document.title);
+      const { regular, bold } = fonts();
+      const images = new Map<Uint8Array, PDFImage>();
+      const outputPages = [];
+      for (const elements of document.pages) {
+        const page = pdf.addPage([width, height]);
+        const lines: RenderedLine[] = [];
+        for (const item of elements) {
+          if (item.type === 'line') {
+            page.drawLine({
+              start: { x: item.x, y: height - item.y },
+              end: { x: item.x2, y: height - item.y2 },
+              thickness: item.weight,
+            });
+            continue;
+          }
+          if (item.type === 'image') {
+            let img = images.get(item.data);
+            if (!img) {
+              img = await (item.format === 'png' ? pdf.embedPng(item.data) : pdf.embedJpg(item.data));
+              images.set(item.data, img);
+            }
+            page.drawImage(img, { x: item.x, y: height - item.y - item.height, width: item.width, height: item.height });
+            continue;
+          }
+
+          const textLines = item.value.split('\n');
+          const encoding = item.bold ? bold : regular;
+          const { font } = encoding;
+          const lineHeight = item.size * 1.2;
+          const top = item.y + (item.height - textLines.length * lineHeight) / 2;
+          for (const [index, value] of textLines.entries()) {
+            if (!value) continue;
+            const line = shapeLine(value, lang, font, 'visual', item.direction);
+            const width = line.advance * item.size / font.face.upem;
+            const offset = item.align === 'left' ? 0 : (item.width - width) * (item.align === 'center' ? 0.5 : 1);
+            lines.push({
+              ...line, x: item.x + offset, y: height - (top + index * lineHeight + item.size * 0.91),
+              size: item.size, encoding,
+            });
+          }
+        }
+        outputPages.push({ page, stream: lineStream(lines) });
+      }
+
+      const fixedFonts = [regular, bold].map(font => [PDFName.of(font.resource), font.embed(pdf)] as const);
+      for (const { page, stream } of outputPages) {
+        for (const [resource, ref] of fixedFonts) page.node.setFontDictionary(resource, ref);
+        page.node.addContentStream(pdf.context.register(pdf.context.flateStream(stream)));
+      }
+      return pdf.save({ updateFieldAppearances: false });
+    },
+
     async render(document: HarfBuzzDocument, contentOrder: 'logical' | 'visual' = 'visual'): Promise<Uint8Array> {
       const lang = document.lang ?? 'fa';
       if (lang !== 'fa' && lang !== 'ar') throw new TypeError('lang must be fa or ar');
       const pdf = await PDFDocument.create();
       pdf.setTitle(document.title);
-      const regular = createFontEncoding(regularBytes, 'PRSGPH+Vazirmatn-Regular', 'PR', subset);
-      const bold = createFontEncoding(boldBytes, 'PRSGPB+Vazirmatn-Bold', 'PB', subset);
+      const { regular, bold } = fonts();
       const pages: RenderedLine[][] = [[]];
       let y = layout.height - layout.padding;
       const blocks = [{ type: 'heading', text: document.title }, ...document.blocks];
@@ -354,16 +431,11 @@ export async function createHarfBuzzPdfRenderer(assets: HarfBuzzAssets = {}) {
         y -= size * 0.45;
       }
 
-      const streams = pages.map(lines => {
-        const directions = lines.flatMap(line => Array.from(line.text, char => bidi.getBidiCharTypeName(char)));
-        const rtl = directions.filter(direction => direction === 'R' || direction === 'AL').length;
-        const ltr = directions.filter(direction => direction === 'L').length;
-        return lines.map(line => emitLine(line, rtl >= ltr)).join('\n');
-      });
-      const fonts = pdf.context.obj({ PR: regular.embed(pdf), PB: bold.embed(pdf) });
+      const streams = pages.map(lineStream);
+      const resources = pdf.context.obj({ PR: regular.embed(pdf), PB: bold.embed(pdf) });
       for (const contents of streams) {
         const page = pdf.addPage([layout.width, layout.height]);
-        page.node.set(PDFName.of('Resources'), pdf.context.obj({ Font: fonts }));
+        page.node.set(PDFName.of('Resources'), pdf.context.obj({ Font: resources }));
         page.node.set(PDFName.of('Contents'), pdf.context.register(pdf.context.flateStream(contents)));
       }
       return pdf.save({ updateFieldAppearances: false });
