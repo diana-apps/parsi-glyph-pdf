@@ -125,3 +125,26 @@ test('uses template block spacing in the PDF without inserting an empty page', a
   });
   await assert.rejects(renderer.render({ ...content, blocks: [{ ...content.blocks[0], spaceBefore: -1 }] }), /spacing/);
 });
+
+test('reports editable table bounds on each page of a flowing PDF', async () => {
+  let layout;
+  const bytes = await renderer.render({
+    title: 'آزمون', page: { size: [400, 250], margin: 30 },
+    blocks: [
+      { type: 'heading', text: 'بخش اول' },
+      { type: 'table', align: 'center', widthPercent: 50, headers: ['عنوان'],
+        rows: Array.from({ length: 22 }, () => ['مقدار']) },
+    ],
+  }, 'visual', boxes => { layout = boxes; });
+  await inspect(bytes, async pdf => {
+    const table = layout.filter(box => box.blockIndex === 1);
+    assert.equal(table.length, pdf.numPages);
+    for (const [index, box] of table.entries()) {
+      assert.equal(box.pageIndex, index);
+      assert.equal(box.x, 115);
+      assert.equal(box.width, 170);
+      assert.ok(box.y >= 30 && box.y + box.height <= 220);
+    }
+    assert.equal(layout[0].blockIndex, 0);
+  });
+});

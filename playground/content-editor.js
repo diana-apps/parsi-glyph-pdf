@@ -218,5 +218,5 @@ export function installContentEditor(field, getBlocks, onChange, openTable) {
     refresh(true);
     settings.querySelector('textarea, input, button:not(:disabled)')?.focus();
   });
-  return refresh;
+  return { refresh, select(block) { selected = block; refresh(); } };
 }

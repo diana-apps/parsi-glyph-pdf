@@ -121,3 +121,11 @@ accept `widthPercent` (percentage of the printable width), `align`, and
 Drag the handles in the content list, or use the move buttons, to change
 document order. Each block accepts `spaceBefore` for additional vertical
 spacing in PDF points. The playground refreshes the preview after edits.
+
+In edit mode the PDF preview shows handles for moving text and tables,
+adjusting the space above a block and resizing a table. The document still
+flows across pages. The separate PDF view uses the browser's PDF reader.
+
+Call `renderer.render(document, 'visual', onLayout)` to receive the drawn
+bounds of flow blocks in PDF points. A block that spans pages reports one
+rectangle per page segment.

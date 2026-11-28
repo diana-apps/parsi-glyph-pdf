@@ -8,7 +8,7 @@ import { getDocument, OPS } from 'pdfjs-dist/legacy/build/pdf.mjs';
 const root = resolve('playground/dist');
 const sitePath = '/parsi-glyph-pdf/';
 const mime = {
-  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript',
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript',
   '.css': 'text/css', '.wasm': 'application/wasm', '.ttf': 'font/ttf',
 };
 const server = createServer(async (request, response) => {
@@ -52,7 +52,7 @@ try {
   await page.getByRole('button', { name: 'انتقال به بالا' }).click();
   await page.getByRole('button', { name: 'افزودن خط جداکننده' }).click();
   const sections = page.locator('#document-blocks .block-row');
-  const oldPreview = await page.locator('#preview').getAttribute('src');
+  const oldPreview = await page.locator('#preview').getAttribute('data-version');
   // Move a visible table above the first paragraph with a mouse drag.
   const tableRow = sections.filter({ hasText: 'عنوان ملک' }).filter({ hasText: 'مساحت' });
   const grip = await tableRow.locator('.block-drag').boundingBox();
@@ -63,13 +63,13 @@ try {
   await page.mouse.move(firstRow.x + firstRow.width / 2, firstRow.y + 4, { steps: 8 });
   await page.mouse.up();
   assert.match(await sections.first().locator('.block-kind').textContent(), /جدول/u);
-  await page.waitForFunction(previous => document.querySelector('#preview').getAttribute('src') !== previous &&
+  await page.waitForFunction(previous => document.querySelector('#preview').getAttribute('data-version') !== previous &&
     document.querySelector('#status').textContent === 'سند آماده است.', oldPreview);
-  const beforeSpacing = await page.locator('#preview').getAttribute('src');
+  const beforeSpacing = await page.locator('#preview').getAttribute('data-version');
   const spacing = page.getByRole('slider', { name: 'فاصلهٔ اضافه پیش از بخش' });
   for (let step = 0; step < 12; step++) await spacing.press('ArrowUp');
   assert.equal(await spacing.inputValue(), '12');
-  await page.waitForFunction(previous => document.querySelector('#preview').getAttribute('src') !== previous &&
+  await page.waitForFunction(previous => document.querySelector('#preview').getAttribute('data-version') !== previous &&
     document.querySelector('#status').textContent === 'سند آماده است.', beforeSpacing);
   await page.getByRole('button', { name: 'مشخصات سند' }).click();
   const canvas = page.locator('#signature');
@@ -162,6 +162,52 @@ try {
   await page.getByRole('button', { name: 'ساخت پیش‌نمایش' }).click();
   await page.waitForFunction(() => document.querySelector('#status').textContent === 'سند آماده است.');
   assert.ok(await page.getByRole('link', { name: 'دانلود PDF' }).isVisible());
+  const direct = await browser.newPage({ viewport: { width: 1280, height: 920 }, acceptDownloads: true });
+  await direct.goto(address);
+  const directPreview = direct.locator('#preview');
+  const previewObjects = directPreview.locator('.pdf-object');
+  await directPreview.locator('canvas').first().waitFor();
+  await direct.getByRole('button', { name: 'محتوای سند' }).click();
+  const tableBody = direct.getByRole('button', { name: 'انتخاب و جابه‌جایی جدول' });
+  const paragraphBody = direct.getByRole('button', { name: 'انتخاب و جابه‌جایی متن' });
+  const tableOrigin = await tableBody.boundingBox();
+  const paragraphTarget = await paragraphBody.boundingBox();
+  assert.ok(tableOrigin && paragraphTarget);
+  const doDrag = async (fromX, fromY, toX, toY) => {
+    await direct.mouse.move(fromX, fromY);
+    await direct.mouse.down();
+    await direct.mouse.move(toX, toY, { steps: 8 });
+    await direct.mouse.up();
+  };
+  async function changedPreview(action) {
+    const version = await directPreview.getAttribute('data-version');
+    await action();
+    await direct.waitForFunction(previous => document.querySelector('#preview').dataset.version !== previous &&
+      document.querySelector('#status').textContent === 'سند آماده است.', version);
+  }
+  await changedPreview(() => doDrag(tableOrigin.x + tableOrigin.width / 2, tableOrigin.y + tableOrigin.height / 2,
+    paragraphTarget.x + paragraphTarget.width / 2, paragraphTarget.y + 2));
+  assert.match(await previewObjects.first().locator('button').first().getAttribute('aria-label'), /جدول/u);
+  const spacingHandle = direct.getByRole('button', { name: 'کشیدن فاصلهٔ بالای بخش' });
+  const spacingBox = await spacingHandle.boundingBox();
+  const tableBeforeGap = await tableBody.boundingBox();
+  assert.ok(spacingBox && tableBeforeGap);
+  await changedPreview(() => doDrag(spacingBox.x + spacingBox.width / 2, spacingBox.y + spacingBox.height / 2,
+    spacingBox.x + spacingBox.width / 2, spacingBox.y + spacingBox.height / 2 + 33));
+  const tableAfterGap = await tableBody.boundingBox();
+  assert.ok(tableAfterGap.y - tableBeforeGap.y >= 30);
+  const widthHandle = direct.getByRole('button', { name: 'کشیدن عرض جدول' });
+  const widthBox = await widthHandle.boundingBox();
+  assert.ok(widthBox);
+  await changedPreview(() => doDrag(widthBox.x + widthBox.width / 2, widthBox.y + widthBox.height / 2,
+    widthBox.x + widthBox.width / 2 + 140, widthBox.y + widthBox.height / 2));
+  assert.ok((await tableBody.boundingBox()).width < tableAfterGap.width - 100);
+  const templateDownload = direct.waitForEvent('download');
+  await direct.getByRole('button', { name: 'ذخیره قالب' }).click();
+  const editedTemplate = JSON.parse(await readFile(await (await templateDownload).path(), 'utf8'));
+  assert.equal(editedTemplate.blocks[0].type, 'table');
+  assert.ok(editedTemplate.blocks[0].spaceBefore > 0 && editedTemplate.blocks[0].widthPercent < 100);
+  await direct.screenshot({ path: 'artifacts/playground-direct.png' });
   const mobile = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   await mobile.goto(address);
   await mobile.waitForFunction(() => document.querySelector('#status').textContent === 'سند آماده است.');
@@ -176,12 +222,26 @@ try {
   await touch('touchMove', [{ x: touchTarget.x + touchTarget.width / 2, y: touchTarget.y + 5 }]);
   await touch('touchEnd', []);
   assert.match(await mobileSections.first().locator('.block-kind').textContent(), /جدول/u);
+  const mobileTable = mobile.getByRole('button', { name: 'انتخاب و جابه‌جایی جدول' });
+  await mobileTable.scrollIntoViewIfNeeded();
+  await mobileTable.tap();
+  const mobileWidth = mobile.getByRole('button', { name: 'کشیدن عرض جدول' });
+  const mobileWidthBox = await mobileWidth.boundingBox();
+  assert.ok(mobileWidthBox);
+  const mobileVersion = await mobile.locator('#preview').getAttribute('data-version');
+  const mx = mobileWidthBox.x + mobileWidthBox.width / 2;
+  const my = mobileWidthBox.y + mobileWidthBox.height / 2;
+  await touch('touchStart', [{ x: mx, y: my }]);
+  await touch('touchMove', [{ x: mx + 60, y: my }]);
+  await touch('touchEnd', []);
+  await mobile.waitForFunction(previous => document.querySelector('#preview').dataset.version !== previous &&
+    document.querySelector('#status').textContent === 'سند آماده است.', mobileVersion);
   await mobile.getByRole('button', { name: 'جدول‌ها', exact: true }).click();
   await mobile.getByRole('button', { name: 'جدول چندصفحه‌ای' }).click();
   assert.equal(await mobile.locator('#table-body tr').count(), 70);
   assert.ok(await mobile.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await mobile.screenshot({ path: 'artifacts/playground-mobile.png' });
-  console.log('Playground: drag and drop, live spacing, PDF download, templates, signature and mobile layout passed');
+  console.log('Playground: direct PDF drag, resize, spacing, touch, download and template tests passed');
 } finally {
   try { await browser?.close(); } finally { await new Promise(resolve => server.close(resolve)); }
 }

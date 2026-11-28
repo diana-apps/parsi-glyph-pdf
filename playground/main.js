@@ -1,4 +1,5 @@
 import './style.css';
+import { installPdfPreview } from './pdf-preview.js';
 import { installPageEditor } from './page-editor.js';
 import { installContentEditor } from './content-editor.js';
 import { defaultTable, installTableEditor } from './table-editor.js';
@@ -56,13 +57,19 @@ function markDirty() {
 const pageEditor = installPageEditor(field, PAGE_SIZES, markDirty);
 const refreshTables = installTableEditor(field, getBlocks,
   () => (imported?.stages ?? sampleStages).flatMap(stage => stage.fields), markDirty);
-const refreshContent = installContentEditor(field, getBlocks, markDirty, table => {
+const contentEditor = installContentEditor(field, getBlocks, markDirty, table => {
   setSection('table');
   refreshTables(table);
 });
 
+const preview = installPdfPreview(field('preview'), getBlocks, contentEditor.select, block => {
+  contentEditor.select(block);
+  if (block.type === 'table' && !field('table-settings').hidden) refreshTables(block);
+  markDirty();
+});
+
 function setSection(active, refresh = true) {
-  if (refresh && active === 'content') refreshContent();
+  if (refresh && active === 'content') contentEditor.refresh();
   if (refresh && active === 'table') refreshTables();
   for (const kind of ['document', 'layout', 'content', 'table']) {
     field(kind + '-settings').hidden = kind !== active;
@@ -72,6 +79,8 @@ function setSection(active, refresh = true) {
 function setMode(preview) {
   field('workspace').dataset.mode = preview ? 'preview' : 'edit';
   form.hidden = preview;
+  field('preview').hidden = preview;
+  field('pdf-native-preview').hidden = !preview;
   field('edit-mode').setAttribute('aria-pressed', String(!preview));
   field('preview-mode').setAttribute('aria-pressed', String(preview));
 }
@@ -231,7 +240,8 @@ templateFile.addEventListener('change', async () => {
     if (previewUrl) {
       URL.revokeObjectURL(previewUrl);
       previewUrl = undefined;
-      field('preview').removeAttribute('src');
+      preview.clear();
+      field('pdf-native-preview').removeAttribute('src');
       field('download').classList.add('hidden');
     }
     status.classList.remove('text-error');
@@ -274,14 +284,22 @@ async function renderPreview(startedAt) {
     const source = template();
     const values = await readValues(source);
     const resolved = resolvePdfTemplate(source, values);
-    const bytes = await (await renderer).render(resolved);
+    let boxes;
+    const bytes = await (await renderer).render(resolved, 'visual', layout => { boxes = layout; });
     if (startedAt !== revision) return false;
+    const visibleBlocks = source.blocks.filter(block => block.type !== 'image' || Object.hasOwn(values, block.field));
+    const staged = await preview.stage(bytes, boxes, visibleBlocks);
+    if (startedAt !== revision) {
+      await staged.dispose();
+      return false;
+    }
+    staged.commit(startedAt);
     const size = resolved.page?.size ?? 'A4';
     const label = typeof size === 'string' ? size : size.join(' × ') + ' pt';
     field('paper-label').textContent = label + (resolved.page?.orientation === 'landscape' ? ' · افقی' : ' · عمودی');
     const previous = previewUrl;
     previewUrl = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
-    field('preview').src = previewUrl + '#toolbar=0&navpanes=0&view=FitH';
+    field('pdf-native-preview').src = previewUrl + '#toolbar=0&navpanes=0&view=FitH';
     field('download').href = previewUrl;
     field('download').classList.remove('hidden');
     if (previous) URL.revokeObjectURL(previous);
@@ -312,6 +330,7 @@ field('export-template').addEventListener('click', () => {
 });
 window.addEventListener('pagehide', () => {
   clearTimeout(previewTimer);
+  preview.clear();
   if (previewUrl) URL.revokeObjectURL(previewUrl);
 });
 void generate();

@@ -178,7 +178,11 @@
             <h2 id="preview-title" class="text-sm font-bold">پیش‌نمایش سند</h2>
             <span id="paper-label" class="paper-label text-xs"></span>
           </header>
-          <div class="preview-surface"><iframe id="preview" title="پیش‌نمایش PDF"></iframe></div>
+          <div class="preview-surface">
+            <p class="preview-edit-help">متن یا جدول را روی صفحه انتخاب کنید. برای جابه‌جایی، خود بخش را بکشید.</p>
+            <div id="preview" class="preview-pages" role="region" aria-label="پیش‌نمایش PDF" tabindex="0"></div>
+            <iframe id="pdf-native-preview" title="خواندن PDF" hidden></iframe>
+          </div>
         </section>
       </div>
     </main>
