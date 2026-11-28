@@ -26,12 +26,16 @@
   },
   "scripts": {
     "build": "node --input-type=module -e \"import { rm } from 'node:fs/promises'; await rm('dist', { recursive: true, force: true })\" && tsc && node scripts/copy-assets.mjs",
-    "test": "npm run build && node --test test/shaping.test.mjs test/render.test.mjs test/direct.test.mjs test/positioned.test.mjs",
-    "test:release": "npm test && npm run test:browser && node --test test/release.mjs test/direct-release.mjs",
+    "test": "npm run build && node --test test/shaping.test.mjs test/render.test.mjs test/direct.test.mjs test/positioned.test.mjs test/features.test.mjs",
+    "test:release": "npm test && npm run test:browser && npm run test:signature && npm run test:playground && node --test test/release.mjs test/direct-release.mjs",
     "prepublishOnly": "npm run test:release",
     "test:browser": "node test/browser.mjs",
     "test:direct": "npm run test:browser && node test/direct-release.mjs",
-    "test:reference": "node test/claude-reference.mjs"
+    "test:reference": "node test/claude-reference.mjs",
+    "test:signature": "node --test test/signature.test.mjs",
+    "playground": "npm run build && vite --config playground/vite.config.mjs --host 127.0.0.1",
+    "playground:build": "npm run build && vite build --config playground/vite.config.mjs",
+    "test:playground": "npm run playground:build && node test/playground.mjs"
   },
   "dependencies": {
     "bidi-js": "1.1.0",
@@ -39,11 +43,15 @@
     "pdf-lib": "1.17.1"
   },
   "devDependencies": {
+    "@tailwindcss/vite": "4.3.5",
     "@types/emscripten": "1.41.6",
+    "daisyui": "5.8.3",
     "pdfjs-dist": "6.5.438",
     "playwright": "1.62.1",
     "subset-font": "2.9.0",
+    "tailwindcss": "4.3.5",
     "typescript": "5.9.3",
-    "vazirmatn": "33.0.3"
+    "vazirmatn": "33.0.3",
+    "vite": "8.4.0"
   }
 }

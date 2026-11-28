@@ -57,3 +57,48 @@ some full Persian/Latin sentences. Those cases remain required for release.
 
 To compare the archived reference PDFs, use
 `npm run test:reference -- /path/to/reference.pdf`.
+
+## Page settings and paragraph alignment
+
+A flowing document can set `page.size` to A3, A4, A5, or a point-size pair,
+and can set `page.orientation` and `page.margin`. Each `header` or `footer`
+band declares its reserved height and positioned text, rules, or images.
+Coordinates in each band start at its top-left corner and are relative to
+the page margins. Enable `pageNumbers` for automatic numbering. Custom
+band and numbering text can use `{{page}}` and `{{pages}}`.
+
+A paragraph can set `align: 'justify'` and `kashida: true`. The default
+last line stays aligned to the right. When the font marks safe joining
+positions, the writer inserts decorative tatweel glyphs there and fills
+any remaining space between words. Extraction still uses the input text.
+
+## Templates and signatures
+
+A version-1 template is a JSON object with a title, document blocks, and
+named stages. Each stage declares its own typed fields. Pass previous
+values and a stage's values to `applyTemplateStage`, then use
+`resolvePdfTemplate(template, values)` as input to the renderer. Use
+`{ draft: true }` to preview while required values are pending.
+Text uses `{{fieldId}}`. Images can reference field IDs in the document
+body and in page bands. Provide image bytes separately from the JSON.
+Use `captureSignature(canvas)` to convert transparent canvas ink into
+an image field.
+
+`signPdf(pdfBytes, cmsSigner, options)` adds one detached DER CMS digital
+signature. The callback signs the supplied PDF byte ranges and returns
+CMS SignedData. The callback or signing service handles private keys and
+certificates. The function rejects a previously signed input to preserve
+its existing signature. The integration test uses a temporary certificate
+via OpenSSL and verifies the signed bytes with `pdfsig` without asserting
+certificate trust.
+
+## Playground
+
+Run `npm run playground` for the local browser UI. It previews the default
+property template, captures or uploads a signature image, and downloads
+a PDF. Export the template as JSON or import a version-1 JSON template to
+enter the fields for each stage. Use `npm run test:playground` to exercise
+the production build in Chrome and `npm run test:signature` to verify the
+CMS integration.
+
+The playground is a development example and is excluded from the npm tarball.

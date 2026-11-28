@@ -1,11 +1,13 @@
 import createBidi from 'bidi-js';
 import * as hb from 'harfbuzzjs';
 import { decodePDFRawStream, PDFDocument, PDFRawStream, PDFName, PDFString, type PDFImage, type PDFPage, type PDFRef } from 'pdf-lib';
-import { validatePositioned, type PositionedPdfDocument } from './positioned.js';
+import { validatePositioned, type PositionedElement, type PositionedPdfDocument } from './positioned.js';
+import { pageBandElements, pageGeometry, type PdfPageOptions } from './page-options.js';
 import { textForActualText } from './pdf-text.js';
 import { createTrueTypeSubsetter } from './font-subset.js';
 
 export type { PositionedPdfDocument, PositionedElement } from './positioned.js';
+export { PAGE_SIZES, type PdfPageOptions, type PdfPageBand } from './page-options.js';
 
 export interface HarfBuzzAssets {
   regular?: Uint8Array;
@@ -14,13 +16,16 @@ export interface HarfBuzzAssets {
 }
 
 export type PdfBlock =
-  | { type: 'heading' | 'paragraph'; text: string }
+  | { type: 'heading'; text: string }
+  | { type: 'paragraph'; text: string; align?: 'left' | 'center' | 'right' | 'justify'; kashida?: boolean }
   | { type: 'table'; headers: readonly string[]; rows: readonly (readonly string[])[] }
-  | { type: 'image'; data: Uint8Array; format: 'png' | 'jpeg'; caption?: string };
+  | { type: 'image'; data: Uint8Array; format: 'png' | 'jpeg'; caption?: string;
+      maxWidth?: number; maxHeight?: number; align?: 'left' | 'center' | 'right' };
 
 export interface HarfBuzzDocument {
   title: string;
   lang?: 'fa' | 'ar';
+  page?: PdfPageOptions;
   blocks: readonly PdfBlock[];
 }
 
@@ -36,12 +41,12 @@ interface Run {
   text: string;
   glyphs: PositionedGlyph[];
   advance: number;
+  insertions: number[];
 }
 
 type FontSubsetter = Awaited<ReturnType<typeof createTrueTypeSubsetter>>;
 
 const bidi = createBidi();
-const layout = { width: 595.28, height: 841.89, padding: 48 };
 const subsetUrl = new URL('./assets/harfbuzz-subset.wasm', import.meta.url);
 const regularUrl = new URL('./assets/Vazirmatn-Regular.ttf', import.meta.url);
 const boldUrl = new URL('./assets/Vazirmatn-Bold.ttf', import.meta.url);
@@ -52,13 +57,13 @@ async function loadAsset(url: URL): Promise<Uint8Array<ArrayBuffer>> {
   return new Uint8Array(await response.arrayBuffer());
 }
 
-function shapeRun(text: string, level: number, lang: string, font: hb.Font): Run {
+function shapeRun(text: string, level: number, lang: string, font: hb.Font, start: number): Run {
   const buffer = new hb.Buffer();
   buffer.addText(text);
   buffer.guessSegmentProperties();
   buffer.setLanguage(lang);
   buffer.setDirection(level % 2 ? hb.Direction.RTL : hb.Direction.LTR);
-  buffer.setFlags(hb.BufferFlag.PRESERVE_DEFAULT_IGNORABLES);
+  buffer.setFlags(hb.BufferFlag.PRESERVE_DEFAULT_IGNORABLES | hb.BufferFlag.PRODUCE_SAFE_TO_INSERT_TATWEEL);
   buffer.setClusterLevel(hb.ClusterLevel.MONOTONE_GRAPHEMES);
   hb.shape(font, buffer);
 
@@ -102,7 +107,12 @@ function shapeRun(text: string, level: number, lang: string, font: hb.Font): Run
     glyph.unicode = '\u200b';
   }
 
-  return { level, text, glyphs, advance };
+  const insertions = level % 2
+    ? [...new Set(infos
+      .filter(glyph => (glyph.flags & hb.GlyphFlag.SAFE_TO_INSERT_TATWEEL) && glyph.cluster > 0)
+      .map(glyph => start + glyph.cluster))]
+    : [];
+  return { level, text, glyphs, advance, insertions };
 }
 
 function shapeLine(
@@ -120,7 +130,7 @@ function shapeLine(
     for (let index = 1; index <= word.length; index++) {
       if (index < word.length && levels[offset + index] === levels[offset + start]) continue;
       const level = levels[offset + start];
-      runs.push(shapeRun(word.slice(start, index), level, lang, font));
+      runs.push(shapeRun(word.slice(start, index), level, lang, font, offset + start));
       start = index;
     }
   }
@@ -171,6 +181,8 @@ function shapeLine(
     text,
     advance,
     copyAsSpan,
+    spaces: runs.flatMap((run, index) => /^ +$/u.test(run.text) ? [x[index] + run.advance] : []),
+    insertions: runs.flatMap(run => run.insertions).sort((first, second) => first - second),
     glyphs: (logical ? runs.map((_, index) => index) : order)
       .flatMap(index => runs[index].glyphs.map(glyph => ({ ...glyph, x: glyph.x + x[index] }))),
   };
@@ -193,7 +205,7 @@ function wrap(text: string, maxUnits: number, shape: (text: string) => ReturnTyp
       }
     }
     lines.push(pending.endsWith(' ') ? shape(pending.trimEnd()) : shaped);
-    return lines;
+    return lines.map((line, index) => ({ ...line, last: index === lines.length - 1 }));
   });
 }
 
@@ -335,7 +347,9 @@ function emitLine(
   const unicode = unicodeHex(textForActualText(text, pageRtl));
   let content;
   if (spanGlyph) {
-    const levels = bidi.getEmbeddingLevels(text, 'ltr');
+    const chars = Array.from(text);
+    const rtl = chars.filter(char => ['R', 'AL', 'AN'].includes(bidi.getBidiCharTypeName(char))).length;
+    const levels = bidi.getEmbeddingLevels(text, chars.length > 4 && rtl / chars.length < 0.3 ? 'ltr' : 'rtl');
     const visual = bidi.getReorderedIndices(text, levels).map(index => text[index]).join('');
     const chunks: string[] = [];
     for (const char of Array.from(visual)) {
@@ -433,6 +447,48 @@ export async function createHarfBuzzPdfRenderer(assets: HarfBuzzAssets = {}) {
     return pdf.save({ updateFieldAppearances: false });
   }
 
+  async function drawPositioned(
+    elements: readonly PositionedElement[], page: PDFPage, lines: RenderedLine[], height: number,
+    lang: 'fa' | 'ar', regular: FontEncoding, bold: FontEncoding, getImage: ReturnType<typeof imageLoader>,
+  ) {
+    for (const item of elements) {
+      if (item.type === 'line') {
+        page.drawLine({
+          start: { x: item.x, y: height - item.y },
+          end: { x: item.x2, y: height - item.y2 },
+          thickness: item.weight,
+        });
+        continue;
+      }
+      if (item.type === 'image') {
+        const img = await getImage(item.data, item.format);
+        page.drawImage(img, { x: item.x, y: height - item.y - item.height, width: item.width, height: item.height });
+        continue;
+      }
+
+      const textLines = item.value.split('\n');
+      const encoding = item.bold ? bold : regular;
+      const { font } = encoding;
+      const lineHeight = item.size * 1.2;
+      const vertical = item.rotation === 90;
+      const center = { x: item.x + item.width / 2, y: item.y + item.height / 2 };
+      const boxWidth = vertical ? item.height : item.width;
+      const top = center.y - textLines.length * lineHeight / 2;
+      const left = center.x - boxWidth / 2;
+      for (const [index, value] of textLines.entries()) {
+        if (!value) continue;
+        const line = shapeLine(value, lang, font, 'visual', item.direction);
+        const width = line.advance * item.size / font.face.upem;
+        const offset = item.align === 'left' ? 0 : (boxWidth - width) * (item.align === 'center' ? 0.5 : 1);
+        lines.push({
+          ...line, x: left + offset, y: height - (top + index * lineHeight + item.size * 0.91),
+          rotateAbout: vertical ? { x: center.x, y: height - center.y } : undefined,
+          size: item.size, encoding,
+        });
+      }
+    }
+  }
+
   return {
     async renderPositioned(document: PositionedPdfDocument): Promise<Uint8Array> {
       validatePositioned(document);
@@ -447,42 +503,7 @@ export async function createHarfBuzzPdfRenderer(assets: HarfBuzzAssets = {}) {
       for (const elements of document.pages) {
         const page = pdf.addPage([width, height]);
         const lines: RenderedLine[] = [];
-        for (const item of elements) {
-          if (item.type === 'line') {
-            page.drawLine({
-              start: { x: item.x, y: height - item.y },
-              end: { x: item.x2, y: height - item.y2 },
-              thickness: item.weight,
-            });
-            continue;
-          }
-          if (item.type === 'image') {
-            const img = await getImage(item.data, item.format);
-            page.drawImage(img, { x: item.x, y: height - item.y - item.height, width: item.width, height: item.height });
-            continue;
-          }
-
-          const textLines = item.value.split('\n');
-          const encoding = item.bold ? bold : regular;
-          const { font } = encoding;
-          const lineHeight = item.size * 1.2;
-          const vertical = item.rotation === 90;
-          const center = { x: item.x + item.width / 2, y: item.y + item.height / 2 };
-          const boxWidth = vertical ? item.height : item.width;
-          const top = center.y - textLines.length * lineHeight / 2;
-          const left = center.x - boxWidth / 2;
-          for (const [index, value] of textLines.entries()) {
-            if (!value) continue;
-            const line = shapeLine(value, lang, font, 'visual', item.direction);
-            const width = line.advance * item.size / font.face.upem;
-            const offset = item.align === 'left' ? 0 : (boxWidth - width) * (item.align === 'center' ? 0.5 : 1);
-            lines.push({
-              ...line, x: left + offset, y: height - (top + index * lineHeight + item.size * 0.91),
-              rotateAbout: vertical ? { x: center.x, y: height - center.y } : undefined,
-              size: item.size, encoding,
-            });
-          }
-        }
+        await drawPositioned(elements, page, lines, height, lang, regular, bold, getImage);
         outputPages.push({ page, lines });
       }
 
@@ -496,9 +517,12 @@ export async function createHarfBuzzPdfRenderer(assets: HarfBuzzAssets = {}) {
       pdf.setTitle(document.title);
       const { regular, bold } = fonts();
       const getImage = imageLoader(pdf);
-      const { width, height, padding } = layout;
-      const contentWidth = width - padding * 2;
-      const pageTop = height - padding;
+      const options = document.page ?? {};
+      const geometry = pageGeometry(options);
+      const { width, height, margin, headerHeight, footerHeight, numberingHeight } = geometry;
+      const contentWidth = width - margin * 2;
+      const pageTop = height - margin - headerHeight;
+      const pageBottom = margin + footerHeight + numberingHeight;
       const pages: { page: PDFPage; lines: RenderedLine[] }[] = [];
       let page: PDFPage;
       let lines: RenderedLine[];
@@ -523,11 +547,43 @@ export async function createHarfBuzzPdfRenderer(assets: HarfBuzzAssets = {}) {
         lines.push({ ...line, x, y: baseline, size, encoding });
       }
 
-      function paragraph(text: string, size: number, encoding: FontEncoding, centered = false) {
-        for (const line of shapeText(text, contentWidth, size, encoding)) {
-          if (y < padding + size) addPage();
-          const advance = line.advance * size / encoding.font.face.upem;
-          const right = centered ? (width + advance) / 2 : width - padding;
+      function paragraph(
+        text: string, size: number, encoding: FontEncoding,
+        settings: Pick<Extract<PdfBlock, { type: 'paragraph' }>, 'align' | 'kashida'> = {},
+      ) {
+        const { font } = encoding;
+        const maxUnits = contentWidth * font.face.upem / size;
+        for (const original of shapeText(text, contentWidth, size, encoding)) {
+          if (y < pageBottom + size) addPage();
+          if (headerHeight && y === pageTop) y -= size;
+          let line: ShapedLine = original;
+          if (settings.align === 'justify' && !original.last && original.advance < maxUnits) {
+            if (settings.kashida && original.insertions.length) {
+              let proposed = original.text;
+              for (const index of [...original.insertions].reverse()) {
+                const candidateText = proposed.slice(0, index) + 'ـ' + proposed.slice(index);
+                const candidate = shapeLine(candidateText, lang, font, contentOrder);
+                if (candidate.advance > line.advance && candidate.advance <= maxUnits) {
+                  proposed = candidateText;
+                  line = { ...candidate, text: original.text, copyAsSpan: true };
+                }
+              }
+            }
+            if (line.spaces.length) {
+              const gap = (maxUnits - line.advance) / line.spaces.length;
+              line = {
+                ...line,
+                advance: maxUnits,
+                copyAsSpan: gap > 0 || line.copyAsSpan,
+                glyphs: line.glyphs.map(glyph => ({
+                  ...glyph, x: glyph.x + gap * line.spaces.filter(end => glyph.x >= end).length,
+                })),
+              };
+            }
+          }
+          const advance = line.advance * size / font.face.upem;
+          const right = settings.align === 'center' ? (width + advance) / 2
+            : settings.align === 'left' ? margin + advance : width - margin;
           placeText(line, right, y, size, encoding);
           y -= size * 1.6;
         }
@@ -574,9 +630,9 @@ export async function createHarfBuzzPdfRenderer(assets: HarfBuzzAssets = {}) {
 
         function drawRow(cells: ShapedLine[][], encoding: FontEncoding, start: number, count: number) {
           const bottom = y - (inset * 2 + count * leading);
-          const right = width - padding;
+          const right = width - margin;
           for (const edge of [y, bottom]) {
-            page.drawLine({ start: { x: padding, y: edge }, end: { x: right, y: edge }, thickness: 0.5 });
+            page.drawLine({ start: { x: margin, y: edge }, end: { x: right, y: edge }, thickness: 0.5 });
           }
           for (let index = 0; index <= cells.length; index++) {
             const x = right - index * column;
@@ -596,21 +652,21 @@ export async function createHarfBuzzPdfRenderer(assets: HarfBuzzAssets = {}) {
         const headCount = numberOfLines(head);
         const headHeight = headCount * leading + inset * 2;
         const firstRowHeight = rows.length ? leading + inset * 2 : 0;
-        if (headHeight + firstRowHeight > pageTop - padding) {
+        if (headHeight + firstRowHeight > pageTop - pageBottom) {
           throw new RangeError('Table header is too tall for the page');
         }
 
-        if (y - padding < headHeight + firstRowHeight) addPage();
+        if (y - pageBottom < headHeight + firstRowHeight) addPage();
         drawRow(head, bold, 0, headCount);
         for (const row of rows) {
           const cells = shapeCells(row, regular);
           const total = numberOfLines(cells);
           for (let offset = 0; offset < total;) {
-            let capacity = Math.floor((y - padding - inset * 2) / leading);
+            let capacity = Math.floor((y - pageBottom - inset * 2) / leading);
             if (capacity < 1) {
               addPage();
               drawRow(head, bold, 0, headCount);
-              capacity = Math.floor((y - padding - inset * 2) / leading);
+              capacity = Math.floor((y - pageBottom - inset * 2) / leading);
             }
             const count = Math.min(capacity, total - offset);
             drawRow(cells, regular, offset, count);
@@ -630,18 +686,22 @@ export async function createHarfBuzzPdfRenderer(assets: HarfBuzzAssets = {}) {
         const captionSize = 10;
         const captionReserve = caption === undefined ? 0 : Math.min(
           shapeText(caption, contentWidth, captionSize, regular).length * 16 + 12,
-          (pageTop - padding) / 2,
+          (pageTop - pageBottom) / 2,
         );
+        if ([block.maxWidth, block.maxHeight].some(limit => limit !== undefined && (!Number.isFinite(limit) || limit <= 0))) {
+          throw new RangeError('Image size limits must be positive');
+        }
         const scale = Math.min(
-          contentWidth * 0.75 / image.width,
-          (pageTop - padding - captionReserve) / image.height,
+          Math.min(contentWidth, block.maxWidth ?? contentWidth * 0.75) / image.width,
+          Math.min(pageTop - pageBottom - captionReserve, block.maxHeight ?? Infinity) / image.height,
         );
         const imageWidth = image.width * scale;
         const imageHeight = image.height * scale;
-        if (y - padding < imageHeight + captionReserve) addPage();
-        page.drawImage(image, { x: (width - imageWidth) / 2, y: y - imageHeight, width: imageWidth, height: imageHeight });
+        if (y - pageBottom < imageHeight + captionReserve) addPage();
+        const x = block.align === 'left' ? margin : block.align === 'right' ? width - margin - imageWidth : (width - imageWidth) / 2;
+        page.drawImage(image, { x, y: y - imageHeight, width: imageWidth, height: imageHeight });
         y -= imageHeight + 12;
-        if (caption !== undefined) paragraph(caption, captionSize, regular, true);
+        if (caption !== undefined) paragraph(caption, captionSize, regular, { align: 'center' });
       }
 
       addPage();
@@ -652,7 +712,7 @@ export async function createHarfBuzzPdfRenderer(assets: HarfBuzzAssets = {}) {
             paragraph(block.text, 15, bold);
             break;
           case 'paragraph':
-            paragraph(block.text, 12, regular);
+            paragraph(block.text, 12, regular, block);
             break;
           case 'table':
             table(block);
@@ -662,6 +722,15 @@ export async function createHarfBuzzPdfRenderer(assets: HarfBuzzAssets = {}) {
             break;
           default:
             throw new TypeError('Unsupported PDF block');
+        }
+      }
+
+      if (options.header || options.footer || options.pageNumbers) {
+        const bands = pages.map((_, index) => pageBandElements(options, geometry, index + 1, pages.length, lang));
+        validatePositioned({ title: document.title, width, height, pages: bands });
+        for (const [index, { page, lines }] of pages.entries()) {
+          await drawPositioned(bands[index], page, lines, height, lang, regular, bold, getImage);
+          lines.sort((first, second) => second.y - first.y);
         }
       }
 

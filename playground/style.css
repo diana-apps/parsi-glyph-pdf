@@ -1,0 +1,19 @@
+@import "tailwindcss";
+@plugin "daisyui" {
+  themes: winter --default;
+}
+
+@font-face {
+  font-family: Vazirmatn;
+  src: url("../dist/assets/Vazirmatn-Regular.ttf") format("truetype");
+  font-display: swap;
+}
+
+@theme {
+  --font-sans: Vazirmatn, system-ui, sans-serif;
+}
+
+#signature {
+  cursor: crosshair;
+  background: white;
+}

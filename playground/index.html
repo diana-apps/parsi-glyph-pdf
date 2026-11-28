@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="fa" dir="rtl" data-theme="winter">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>آزمایشگاه PDF فارسی</title>
+  </head>
+  <body class="min-h-screen bg-base-200">
+    <main class="mx-auto max-w-[1440px] px-4 pb-8 sm:px-7">
+      <header class="flex flex-wrap items-end justify-between gap-3 border-b border-base-300 py-6">
+        <h1 class="text-2xl font-bold tracking-tight sm:text-3xl">آزمایشگاه PDF فارسی</h1>
+        <div class="flex flex-wrap gap-2">
+          <label class="btn btn-sm"><span>باز کردن قالب</span>
+            <input class="sr-only" type="file" id="import-template" accept=".json,application/json">
+          </label>
+          <a id="download" class="btn btn-sm hidden" download="parsi-document.pdf">دانلود PDF</a>
+        </div>
+      </header>
+
+      <div class="mt-5 grid items-start gap-5 lg:grid-cols-[380px_minmax(0,1fr)]">
+        <form id="document-form" class="space-y-5 rounded-box border border-base-300 bg-base-100 p-4 sm:p-5">
+          <div id="sample-settings" class="space-y-5">
+            <fieldset class="grid gap-3">
+              <legend class="mb-3 font-bold">مشخصات پرونده</legend>
+              <label class="grid gap-1 text-sm" for="property">عنوان ملک
+                <input class="input w-full" id="property" required value="ملک آزمایشی فرهنگیان">
+              </label>
+              <div class="grid grid-cols-2 gap-2">
+                <label class="grid gap-1 text-sm" for="identifier">شماره پرونده
+                  <input class="input w-full" id="identifier" required value="ABC-123">
+                </label>
+                <label class="grid gap-1 text-sm" for="area">مساحت (مترمربع)
+                  <input class="input w-full" id="area" type="number" min="0" step="any" required value="217.75">
+                </label>
+              </div>
+            </fieldset>
+
+            <fieldset class="grid gap-3 border-t border-base-300 pt-3">
+              <legend class="px-1 font-bold">تنظیم سند</legend>
+              <div class="grid grid-cols-2 gap-2">
+                <label class="grid gap-1 text-sm" for="paper">اندازه کاغذ
+                  <select class="select w-full" id="paper"><option>A4</option><option>A5</option><option>A3</option></select>
+                </label>
+                <label class="grid gap-1 text-sm" for="orientation">جهت صفحه
+                  <select class="select w-full" id="orientation">
+                    <option value="portrait">عمودی</option><option value="landscape">افقی</option>
+                  </select>
+                </label>
+              </div>
+              <label class="grid gap-1 text-sm" for="body-text">متن سند
+                <textarea class="textarea min-h-24 w-full" id="body-text" required>ملک {{property}} با شماره پرونده {{identifier}} و مساحت {{area}} مترمربع مورد بازدید قرار گرفت. اطلاعات و مدارک مربوط به وضعیت موجود و نتیجه بازدید برای بررسی در پرونده ثبت شد.</textarea>
+              </label>
+              <div class="flex flex-wrap gap-x-4 gap-y-2">
+                <label class="flex items-center gap-2 text-sm"><input class="checkbox checkbox-sm" type="checkbox" id="justify" checked> تراز دوطرفه</label>
+                <label class="flex items-center gap-2 text-sm"><input class="checkbox checkbox-sm" type="checkbox" id="kashida" checked> کشیده‌نویسی</label>
+                <label class="flex items-center gap-2 text-sm"><input class="checkbox checkbox-sm" type="checkbox" id="numbers" checked> شماره صفحات</label>
+              </div>
+            </fieldset>
+
+            <fieldset class="grid gap-2 border-t border-base-300 pt-3">
+              <legend class="px-1 font-bold">امضای تصویری</legend>
+              <canvas id="signature" width="640" height="180" class="h-24 w-full touch-none rounded-field border border-dashed border-base-300" aria-label="محل کشیدن امضا"></canvas>
+              <div class="flex flex-wrap items-center gap-2">
+                <button class="btn btn-sm" type="button" id="clear-signature">پاک کردن امضا</button>
+                <label class="btn btn-sm"><span>انتخاب تصویر امضا</span>
+                  <input class="sr-only" type="file" id="signature-file" accept="image/png,image/jpeg">
+                </label>
+              </div>
+            </fieldset>
+          </div>
+          <div id="template-settings" class="hidden space-y-5"></div>
+          <p id="status" role="status" aria-live="polite" class="min-h-5 text-sm"></p>
+          <div class="flex flex-wrap gap-2">
+            <button class="btn btn-primary grow" id="generate" type="submit">ساخت پیش‌نمایش</button>
+            <button class="btn" type="button" id="export-template">ذخیره قالب</button>
+          </div>
+        </form>
+
+        <section class="overflow-hidden rounded-box border border-base-300 bg-base-100" aria-labelledby="preview-title">
+          <h2 id="preview-title" class="border-b border-base-300 px-5 py-3 font-bold">پیش‌نمایش سند</h2>
+          <iframe id="preview" title="پیش‌نمایش PDF" class="block h-[76vh] min-h-[560px] w-full bg-base-200"></iframe>
+        </section>
+      </div>
+    </main>
+    <script type="module" src="./main.js"></script>
+  </body>
+</html>
