@@ -15,11 +15,14 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node: [22, 26]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with:
-          node-version: 22
+          node-version: ${{ matrix.node }}
           cache: npm
       - run: npm ci
       - run: npm test
@@ -28,6 +31,7 @@ jobs:
           CHROME_BIN: /usr/bin/google-chrome
         run: npm run test:playground
       - uses: actions/upload-pages-artifact@v3
+        if: matrix.node == 26
         with:
           path: playground/dist
 
@@ -44,4 +48,4 @@ jobs:
     steps:
       - name: Publish the PDF playground
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5.0.1
