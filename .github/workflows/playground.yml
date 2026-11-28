@@ -23,11 +23,10 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
-      - run: npx playwright install --with-deps chromium
       - name: Test the demo under a project subpath
-        run: |
-          export CHROME_BIN="$(node --input-type=module -e "import { chromium } from 'playwright'; console.log(chromium.executablePath())")"
-          npm run test:playground
+        env:
+          CHROME_BIN: /usr/bin/google-chrome
+        run: npm run test:playground
       - uses: actions/upload-pages-artifact@v3
         with:
           path: playground/dist
