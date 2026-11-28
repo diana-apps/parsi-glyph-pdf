@@ -1,0 +1,46 @@
+name: Stage Vue npm alpha
+
+on:
+  push:
+    branches: [codex/rtl-pdf-text]
+    paths: [.github/workflows/npm-vue-alpha.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  vue-alpha:
+    if: github.repository == 'diana-apps/parsi-glyph-pdf' && github.ref == 'refs/heads/codex/rtl-pdf-text'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: packages/vue
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 26
+          registry-url: https://registry.npmjs.org
+      - run: npm ci
+      - name: Verify the Vue report and server rendering
+        run: npm test
+        env:
+          CHROME_BIN: /usr/bin/google-chrome
+      - name: Pack the verified Vue alpha
+        run: |
+          test "$(node -p "require('./package.json').name")" = '@diana-apps/vue-parsi-glyph-pdf'
+          test "$(node -p "require('./package.json').version")" = '0.1.0-alpha.1'
+          mkdir -p "$RUNNER_TEMP/npm-vue-alpha"
+          npm pack --pack-destination "$RUNNER_TEMP/npm-vue-alpha"
+      - name: Stage the Vue alpha on npm with the next tag
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_ALPHA_TOKEN }}
+        run: |
+          if [ -z "$NODE_AUTH_TOKEN" ]; then
+            echo "::error::The existing NPM_ALPHA_TOKEN is unavailable for staging."
+            exit 1
+          fi
+          npm exec --yes --package npm@11.21.0 -- npm stage publish "$RUNNER_TEMP/npm-vue-alpha/diana-apps-vue-parsi-glyph-pdf-0.1.0-alpha.1.tgz" --access public --tag next --ignore-scripts
