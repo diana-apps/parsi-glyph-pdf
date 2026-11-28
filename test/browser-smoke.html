@@ -7,6 +7,8 @@
 {
   "imports": {
     "parsi-glyph-pdf": "./node_modules/parsi-glyph-pdf/dist/index.js",
+    "parsi-glyph-pdf/harfbuzz": "./node_modules/parsi-glyph-pdf/dist/harfbuzz-pdf.js",
+    "harfbuzzjs": "./node_modules/harfbuzzjs/dist/index.mjs",
     "@myriaddreamin/typst-ts-web-compiler": "./node_modules/@myriaddreamin/typst-ts-web-compiler/pkg/wasm-pack-shim.mjs",
     "bidi-js": "./node_modules/bidi-js/dist/bidi.mjs",
     "pdf-lib": "./node_modules/pdf-lib/dist/pdf-lib.esm.min.js",
@@ -24,15 +26,22 @@ pdfjs.GlobalWorkerOptions.workerSrc = './node_modules/pdfjs-dist/build/pdf.worke
 const { EventBus, PDFFindController, FindState } = await import('./node_modules/pdfjs-dist/web/pdf_viewer.mjs');
 
 const result = document.querySelector('#result');
+const mode = new URLSearchParams(location.search);
+const reference = mode.has('reference');
 const original = ['سلام دنیا', 'این می‌شود (ABC-123) در سال ۱۴۰۵.', 'السَّلَامُ عَلَيْكُمْ'];
+if (mode.has('direct')) original.push('میان شرکت ABC Co. و آقای حسین (کارفرما)');
 
 try {
-  const renderer = await createPdfRenderer();
-  const bytes = await renderer.render({
-    title: 'آزمون کپی و جست‌وجو',
-    blocks: original.map(text => ({ type: 'paragraph', text })),
-  });
-  const pdf = await pdfjs.getDocument({ data: bytes }).promise;
+  const createRenderer = mode.has('direct')
+    ? (await import('parsi-glyph-pdf/harfbuzz')).createHarfBuzzPdfRenderer
+    : createPdfRenderer;
+  const source = reference
+    ? { url: '/reference.pdf' }
+    : { data: await (await createRenderer()).render({
+        title: 'آزمون کپی و جست‌وجو',
+        blocks: original.map(text => ({ type: 'paragraph', text })),
+      }) };
+  const pdf = await pdfjs.getDocument(source).promise;
   const page = await pdf.getPage(1);
   const container = document.querySelector('#copy-test');
   const layer = new pdfjs.TextLayer({
@@ -45,7 +54,7 @@ try {
   selection.selectAllChildren(container);
   const copied = selection.toString().normalize('NFC');
   selection.removeAllRanges();
-  for (const expected of original) {
+  for (const expected of reference ? [] : original) {
     if (!copied.includes(expected.normalize('NFC'))) throw Error('PDF.js selection mismatch: ' + expected);
   }
 
@@ -77,12 +86,19 @@ try {
     }
   }
 
-  for (const query of [...original, 'می‌شود', '۱۴۰۵', 'ABC-123']) {
-    if (!await search(query)) throw Error('PDF.js search mismatch: ' + query);
-  }
-  if (await search('سالم دنیا')) throw Error('PDF.js matched corrupted text');
+  if (reference) {
+    const queries = await (await fetch('/reference-queries.json')).json();
+    const matches = [];
+    for (const query of queries) matches.push(await search(query));
+    result.textContent = 'PDF_REFERENCE ' + JSON.stringify(matches);
+  } else {
+    for (const query of [...original, 'می‌شود', '۱۴۰۵', 'ABC-123']) {
+      if (!await search(query)) throw Error('PDF.js search mismatch: ' + query);
+    }
+    if (await search('سالم دنیا')) throw Error('PDF.js matched corrupted text');
 
-  result.textContent = 'PDF_OK ' + container.querySelectorAll('span').length;
+    result.textContent = 'PDF_OK ' + container.querySelectorAll('span').length;
+  }
 } catch (error) {
   result.textContent = 'PDF_FAILED ' + error.message;
 }

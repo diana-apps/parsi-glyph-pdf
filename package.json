@@ -8,6 +8,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./harfbuzz": {
+      "types": "./dist/harfbuzz-pdf.d.ts",
+      "import": "./dist/harfbuzz-pdf.js"
     }
   },
   "files": [
@@ -22,18 +26,21 @@
   },
   "scripts": {
     "build": "tsc && node scripts/copy-assets.mjs",
-    "test": "npm run build && node --test test/shaping.test.mjs test/render.test.mjs",
-    "test:release": "npm test && npm run test:browser && node test/release.mjs",
+    "test": "npm run build && node --test test/shaping.test.mjs test/render.test.mjs test/direct.test.mjs",
+    "test:release": "npm test && npm run test:browser && PARSI_DIRECT=1 node test/browser.mjs && node --test test/release.mjs test/direct-release.mjs",
     "prepublishOnly": "npm run test:release",
-    "test:browser": "node test/browser.mjs"
+    "test:browser": "node test/browser.mjs",
+    "test:direct": "PARSI_DIRECT=1 node test/browser.mjs && node test/direct-release.mjs",
+    "test:reference": "node test/claude-reference.mjs"
   },
   "dependencies": {
     "@myriaddreamin/typst-ts-web-compiler": "0.7.0",
     "bidi-js": "1.1.0",
+    "harfbuzzjs": "1.6.3",
     "pdf-lib": "1.17.1"
   },
   "devDependencies": {
-    "harfbuzzjs": "1.6.3",
+    "@types/emscripten": "1.41.6",
     "pdfjs-dist": "6.5.438",
     "playwright": "1.62.1",
     "subset-font": "2.9.0",
