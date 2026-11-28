@@ -101,3 +101,27 @@ test('positions weighted table columns and preserves a separator in a JSON templ
   await assert.rejects(renderer.render({ ...template, blocks: [{ ...table, widthPercent: 2 }] }), /too narrow/);
   await assert.rejects(renderer.render({ ...template, blocks: [{ ...table, columnWeights: [1] }] }), /column weights/);
 });
+
+test('uses template block spacing in the PDF without inserting an empty page', async () => {
+  const content = { version: 1, title: 'پرونده', stages: [], blocks: [
+    { type: 'paragraph', text: 'بخش آغاز' }, { type: 'heading', text: 'بخش بعد' },
+  ] };
+  async function separation(source) {
+    return inspect(await renderer.render(resolvePdfTemplate(source, {})), async pdf => {
+      assert.equal(pdf.numPages, 1);
+      const { items } = await (await pdf.getPage(1)).getTextContent();
+      const y = str => items.find(item => item.str === str).transform[5];
+      return y('بخش آغاز') - y('بخش بعد');
+    });
+  }
+  const compact = await separation(content);
+  const expanded = await separation({ ...content, blocks: [content.blocks[0], { ...content.blocks[1], spaceBefore: 36 }] });
+  assert.ok(Math.abs(expanded - compact - 36) < 0.1);
+  const pageBreak = { ...content, blocks: [content.blocks[0], { ...content.blocks[1], spaceBefore: 2000 }] };
+  await inspect(await renderer.render(resolvePdfTemplate(pageBreak, {})), async pdf => {
+    assert.equal(pdf.numPages, 2);
+    const { items } = await (await pdf.getPage(2)).getTextContent();
+    assert.ok(items.some(item => item.str === 'بخش بعد'));
+  });
+  await assert.rejects(renderer.render({ ...content, blocks: [{ ...content.blocks[0], spaceBefore: -1 }] }), /spacing/);
+});

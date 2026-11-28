@@ -11,6 +11,49 @@ export function installContentEditor(field, getBlocks, onChange, openTable) {
   const settings = field('block-settings');
   const locale = new Intl.NumberFormat('fa');
   let selected;
+  let drag;
+
+  function moveBlock(block, to) {
+    const blocks = getBlocks();
+    const from = blocks.indexOf(block);
+    if (from === -1 || from === to) return;
+    blocks.splice(from, 1);
+    blocks.splice(to, 0, block);
+    selected = block;
+    onChange();
+    refresh(true);
+  }
+
+  function clearDropTarget() {
+    list.querySelector('[data-drop]')?.removeAttribute('data-drop');
+  }
+
+  list.addEventListener('pointermove', event => {
+    if (drag?.pointer !== event.pointerId) return;
+    clearDropTarget();
+    const row = document.elementFromPoint(event.clientX, event.clientY)?.closest('[data-block-index]');
+    drag.target = undefined;
+    if (!row || row.parentElement !== list || row === drag.row) return;
+    const bounds = row.getBoundingClientRect();
+    const after = event.clientY >= bounds.top + bounds.height / 2;
+    const from = Number(drag.row.dataset.blockIndex);
+    const insertion = Number(row.dataset.blockIndex) + Number(after);
+    drag.target = insertion - Number(insertion > from);
+    row.dataset.drop = after ? 'after' : 'before';
+  });
+
+  function finishDrag(event) {
+    if (drag?.pointer !== event.pointerId) return;
+    const { row, block, target } = drag;
+    drag = undefined;
+    row.removeAttribute('data-dragging');
+    clearDropTarget();
+    if (event.type === 'pointerup' && target !== undefined) moveBlock(block, target);
+  }
+
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+    list.addEventListener(type, finishDrag);
+  }
 
   function label(text, element) {
     const wrapper = document.createElement('label');
@@ -74,6 +117,32 @@ export function installContentEditor(field, getBlocks, onChange, openTable) {
     settings.append(label('تراز متن بخش', align), option);
   }
 
+  function editSpacing() {
+    const slider = document.createElement('input');
+    slider.type = 'range';
+    slider.className = 'range range-sm w-full';
+    slider.min = '0';
+    slider.max = String(Math.max(144, selected.spaceBefore ?? 0));
+    slider.step = '1';
+    slider.value = selected.spaceBefore ?? 0;
+    const row = label('فاصلهٔ اضافه پیش از بخش', slider);
+    const value = document.createElement('output');
+    const showValue = () => {
+      value.textContent = locale.format(Number(slider.value)) + ' پوینت';
+      slider.setAttribute('aria-valuetext', value.textContent);
+    };
+    showValue();
+    slider.addEventListener('input', () => {
+      selected.spaceBefore = slider.valueAsNumber;
+      showValue();
+      onChange();
+    });
+    value.className = 'text-xs text-base-content/70';
+    value.setAttribute('aria-hidden', 'true');
+    row.append(value);
+    settings.append(row);
+  }
+
   function refresh(focus = false) {
     const blocks = getBlocks();
     if (!blocks.includes(selected)) selected = blocks[0];
@@ -82,6 +151,20 @@ export function installContentEditor(field, getBlocks, onChange, openTable) {
     settings.hidden = !selected;
     for (const [index, block] of blocks.entries()) {
       const item = document.createElement('li');
+      item.className = 'block-row';
+      item.dataset.blockIndex = index;
+      const handle = document.createElement('span');
+      handle.className = 'block-drag';
+      handle.textContent = '⠿';
+      handle.title = 'بکشید تا بخش جابه‌جا شود';
+      handle.setAttribute('aria-hidden', 'true');
+      handle.addEventListener('pointerdown', event => {
+        if (event.button !== 0 || drag) return;
+        event.preventDefault();
+        handle.setPointerCapture(event.pointerId);
+        item.dataset.dragging = '';
+        drag = { pointer: event.pointerId, row: item, block };
+      });
       const toggle = button('', () => {
         selected = block;
         refresh(true);
@@ -95,7 +178,7 @@ export function installContentEditor(field, getBlocks, onChange, openTable) {
       name.className = 'block-name';
       name.textContent = (block.text || block.headers?.join(' · ') || block.caption || '').trim().slice(0, 54);
       toggle.append(kind, name);
-      item.append(toggle);
+      item.append(handle, toggle);
       list.append(item);
       if (focus && block === selected) toggle.focus();
     }
@@ -111,14 +194,9 @@ export function installContentEditor(field, getBlocks, onChange, openTable) {
     const actions = document.createElement('div');
     actions.className = 'flex flex-wrap gap-2';
     const index = blocks.indexOf(selected);
-    function move(offset) {
-      blocks.splice(index, 1);
-      blocks.splice(index + offset, 0, selected);
-      onChange();
-      refresh(true);
-    }
-    actions.append(button('انتقال به بالا', () => move(-1), index === 0),
-      button('انتقال به پایین', () => move(1), index === blocks.length - 1),
+    editSpacing();
+    actions.append(button('انتقال به بالا', () => moveBlock(selected, index - 1), index === 0),
+      button('انتقال به پایین', () => moveBlock(selected, index + 1), index === blocks.length - 1),
       button('حذف بخش', () => {
         blocks.splice(index, 1);
         selected = blocks[Math.min(index, blocks.length - 1)];

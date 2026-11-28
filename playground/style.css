@@ -99,3 +99,34 @@ body { background: #f3f6f4; color: #182f30; }
 }
 .block-kind { flex: 0 0 auto; color: var(--studio-teal); }
 .block-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; font-weight: 400; }
+
+.block-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: 2.2rem minmax(0, 1fr);
+  gap: .25rem;
+}
+.block-drag {
+  display: grid;
+  place-items: center;
+  border-radius: .5rem;
+  color: var(--studio-teal);
+  cursor: grab;
+  font-size: 1.25rem;
+  line-height: 1;
+  touch-action: none;
+  user-select: none;
+}
+.block-drag:hover { background: #e1ece7; }
+.block-row[data-dragging] { opacity: .5; }
+.block-row[data-dragging] .block-drag { cursor: grabbing; }
+.block-row[data-drop]::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  height: 2px;
+  background: var(--studio-teal);
+  pointer-events: none;
+}
+.block-row[data-drop="before"]::after { top: -5px; }
+.block-row[data-drop="after"]::after { bottom: -5px; }

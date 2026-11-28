@@ -15,14 +15,18 @@ export interface HarfBuzzAssets {
   subsetWasm?: Uint8Array<ArrayBuffer>;
 }
 
-export type PdfBlock =
+export type PdfBlock = {
+  /** Additional space above the block, in PDF points. */
+  spaceBefore?: number;
+} & (
   | { type: 'heading'; text: string }
   | { type: 'paragraph'; text: string; align?: 'left' | 'center' | 'right' | 'justify'; kashida?: boolean }
   | { type: 'rule' }
   | { type: 'table'; headers: readonly string[]; rows: readonly (readonly string[])[];
       widthPercent?: number; align?: 'left' | 'center' | 'right'; columnWeights?: readonly number[] }
   | { type: 'image'; data: Uint8Array; format: 'png' | 'jpeg'; caption?: string;
-      maxWidth?: number; maxHeight?: number; align?: 'left' | 'center' | 'right' };
+      maxWidth?: number; maxHeight?: number; align?: 'left' | 'center' | 'right' }
+);
 
 export interface HarfBuzzDocument {
   title: string;
@@ -693,6 +697,11 @@ export async function createHarfBuzzPdfRenderer(assets: HarfBuzzAssets = {}) {
         y -= 10;
       }
 
+      function spaceBeforeBlock(space: number) {
+        if (!Number.isFinite(space) || space < 0) throw new RangeError('Block spacing must be a nonnegative number');
+        y = Math.max(pageBottom, y - space);
+      }
+
       function rule() {
         const height = 30;
         if (y - height < pageBottom) addPage();
@@ -732,6 +741,7 @@ export async function createHarfBuzzPdfRenderer(assets: HarfBuzzAssets = {}) {
       addPage();
       paragraph(document.title, 20, bold);
       for (const block of document.blocks) {
+        if (block.spaceBefore !== undefined) spaceBeforeBlock(block.spaceBefore);
         switch (block.type) {
           case 'heading':
             paragraph(block.text, 15, bold);

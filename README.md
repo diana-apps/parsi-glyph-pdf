@@ -117,3 +117,7 @@ the page number alignment and format. The content panel inserts and reorders
 headings, paragraphs, tables, and horizontal separators. Flowing PDF tables
 accept `widthPercent` (percentage of the printable width), `align`, and
 `columnWeights` (relative widths in the same order as the header cells).
+
+Drag the handles in the content list, or use the move buttons, to change
+document order. Each block accepts `spaceBefore` for additional vertical
+spacing in PDF points. The playground refreshes the preview after edits.

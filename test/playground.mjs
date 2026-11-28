@@ -51,6 +51,26 @@ try {
   await page.getByLabel('متن بخش', { exact: true }).fill('پاراگراف تازه');
   await page.getByRole('button', { name: 'انتقال به بالا' }).click();
   await page.getByRole('button', { name: 'افزودن خط جداکننده' }).click();
+  const sections = page.locator('#document-blocks .block-row');
+  const oldPreview = await page.locator('#preview').getAttribute('src');
+  // Move a visible table above the first paragraph with a mouse drag.
+  const tableRow = sections.filter({ hasText: 'عنوان ملک' }).filter({ hasText: 'مساحت' });
+  const grip = await tableRow.locator('.block-drag').boundingBox();
+  const firstRow = await sections.first().boundingBox();
+  assert.ok(grip && firstRow);
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(firstRow.x + firstRow.width / 2, firstRow.y + 4, { steps: 8 });
+  await page.mouse.up();
+  assert.match(await sections.first().locator('.block-kind').textContent(), /جدول/u);
+  await page.waitForFunction(previous => document.querySelector('#preview').getAttribute('src') !== previous &&
+    document.querySelector('#status').textContent === 'سند آماده است.', oldPreview);
+  const beforeSpacing = await page.locator('#preview').getAttribute('src');
+  const spacing = page.getByRole('slider', { name: 'فاصلهٔ اضافه پیش از بخش' });
+  for (let step = 0; step < 12; step++) await spacing.press('ArrowUp');
+  assert.equal(await spacing.inputValue(), '12');
+  await page.waitForFunction(previous => document.querySelector('#preview').getAttribute('src') !== previous &&
+    document.querySelector('#status').textContent === 'سند آماده است.', beforeSpacing);
   await page.getByRole('button', { name: 'مشخصات سند' }).click();
   const canvas = page.locator('#signature');
   await canvas.scrollIntoViewIfNeeded();
@@ -111,6 +131,7 @@ try {
     assert.ok(pageTexts.every(text => text.includes('سربرگ آزمون') && text.includes('پاورقی آزمون')));
     assert.ok(text.includes('عنوان ویرایش‌شده'));
     assert.ok(text.indexOf('پاراگراف تازه') < text.indexOf('عنوان بخش تازه'));
+    assert.ok(text.indexOf('یادداشت') < text.indexOf('پاراگراف تازه'));
     const firstPageText = (await documentPage.getTextContent()).items;
     const number = firstPageText.find(item => item.str.startsWith('برگ'));
     assert.ok(number && Math.abs(number.transform[4] - 40) < 2);
@@ -141,15 +162,26 @@ try {
   await page.getByRole('button', { name: 'ساخت پیش‌نمایش' }).click();
   await page.waitForFunction(() => document.querySelector('#status').textContent === 'سند آماده است.');
   assert.ok(await page.getByRole('link', { name: 'دانلود PDF' }).isVisible());
-  const mobile = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true });
+  const mobile = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   await mobile.goto(address);
   await mobile.waitForFunction(() => document.querySelector('#status').textContent === 'سند آماده است.');
+  await mobile.getByRole('button', { name: 'محتوای سند' }).click();
+  const mobileSections = mobile.locator('#document-blocks .block-row');
+  const touchGrip = await mobileSections.nth(1).locator('.block-drag').boundingBox();
+  const touchTarget = await mobileSections.first().boundingBox();
+  assert.ok(touchGrip && touchTarget);
+  const cdp = await mobile.context().newCDPSession(mobile);
+  const touch = (type, touchPoints) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
+  await touch('touchStart', [{ x: touchGrip.x + touchGrip.width / 2, y: touchGrip.y + touchGrip.height / 2 }]);
+  await touch('touchMove', [{ x: touchTarget.x + touchTarget.width / 2, y: touchTarget.y + 5 }]);
+  await touch('touchEnd', []);
+  assert.match(await mobileSections.first().locator('.block-kind').textContent(), /جدول/u);
   await mobile.getByRole('button', { name: 'جدول‌ها', exact: true }).click();
   await mobile.getByRole('button', { name: 'جدول چندصفحه‌ای' }).click();
   assert.equal(await mobile.locator('#table-body tr').count(), 70);
   assert.ok(await mobile.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await mobile.screenshot({ path: 'artifacts/playground-mobile.png' });
-  console.log('Playground: production build, template, signature capture, PDF download and mobile layout passed');
+  console.log('Playground: drag and drop, live spacing, PDF download, templates, signature and mobile layout passed');
 } finally {
   try { await browser?.close(); } finally { await new Promise(resolve => server.close(resolve)); }
 }

@@ -38,11 +38,20 @@ const sampleStages = [
 ];
 const getBlocks = () => imported?.blocks ?? sampleBlocks;
 let revision = 0;
+let readyRevision = -1;
+let previewTimer;
+let rendering;
+
+function schedulePreview() {
+  clearTimeout(previewTimer);
+  previewTimer = setTimeout(generate, 180);
+}
 function markDirty() {
   revision++;
-  field('status').textContent = 'پیش‌نمایش نیاز به به‌روزرسانی دارد.';
+  field('status').textContent = 'در انتظار به‌روزرسانی پیش‌نمایش…';
   field('status').classList.remove('text-error');
   field('download').classList.add('hidden');
+  schedulePreview();
 }
 const pageEditor = installPageEditor(field, PAGE_SIZES, markDirty);
 const refreshTables = installTableEditor(field, getBlocks,
@@ -111,6 +120,7 @@ canvas.addEventListener('pointermove', event => {
   if (event.pointerId !== pointer) return;
   ink.lineTo(...position(event));
   ink.stroke();
+  markDirty();
 });
 for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
   canvas.addEventListener(type, event => {
@@ -213,6 +223,7 @@ templateFile.addEventListener('change', async () => {
     for (const input of sample.querySelectorAll('input, select, textarea')) input.disabled = true;
     imported = source;
     revision++;
+    schedulePreview();
     pageEditor.load(source);
     refreshTables();
     setMode(false);
@@ -234,11 +245,29 @@ templateFile.addEventListener('change', async () => {
 });
 
 async function generate() {
+  clearTimeout(previewTimer);
+  if (rendering) {
+    if (rendering.revision === revision) return rendering.promise;
+    await rendering.promise;
+    return generate();
+  }
+  if (readyRevision === revision) return true;
+  if (Array.from(form.elements).some(control => control.validity && !control.validity.valid)) {
+    field('status').textContent = 'برای پیش‌نمایش، ورودی‌های فرم را بررسی کنید.';
+    return false;
+  }
+  const startedAt = revision;
+  rendering = {
+    revision: startedAt,
+    promise: renderPreview(startedAt).finally(() => { rendering = undefined; }),
+  };
+  return rendering.promise;
+}
+
+async function renderPreview(startedAt) {
   const status = field('status');
   const button = field('generate');
-  if (button.disabled) return false;
   button.disabled = true;
-  const startedAt = revision;
   status.textContent = 'در حال ساخت سند…';
   status.classList.remove('text-error');
   try {
@@ -256,6 +285,7 @@ async function generate() {
     field('download').href = previewUrl;
     field('download').classList.remove('hidden');
     if (previous) URL.revokeObjectURL(previous);
+    readyRevision = startedAt;
     status.textContent = 'سند آماده است.';
     return true;
   } catch (error) {
@@ -281,6 +311,7 @@ field('export-template').addEventListener('click', () => {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 });
 window.addEventListener('pagehide', () => {
+  clearTimeout(previewTimer);
   if (previewUrl) URL.revokeObjectURL(previewUrl);
 });
 void generate();
