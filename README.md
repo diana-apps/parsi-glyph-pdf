@@ -5,6 +5,8 @@ HarfBuzz, embeds TrueType font subsets, and writes `ToUnicode` mappings for text
 selection. The renderer supports A4 headings and paragraphs, right-to-left
 tables with repeated headers on subsequent pages, and PNG/JPEG images.
 
+[Open the PDF playground](https://diana-apps.github.io/parsi-glyph-pdf/)
+
 ## Use
 
 ```ts

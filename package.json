@@ -19,7 +19,7 @@
   ],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/hbsoftco/parsi-glyph-pdf.git"
+    "url": "git+https://github.com/diana-apps/parsi-glyph-pdf.git"
   },
   "engines": {
     "node": ">=22.13.0"
