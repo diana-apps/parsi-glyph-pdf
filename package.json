@@ -1,5 +1,5 @@
 {
-  "name": "parsi-glyph-pdf",
+    "name": "@diana-apps/parsi-glyph-pdf",
   "version": "0.1.0-alpha.1",
   "private": true,
   "description": "Browser-first Persian and Arabic PDF generation with right-to-left layout.",
