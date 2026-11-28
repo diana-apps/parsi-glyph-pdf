@@ -1,0 +1,43 @@
+{
+  "name": "@diana-apps/vue-parsi-glyph-pdf",
+  "version": "0.1.0-alpha.1",
+  "description": "Vue 3 preview and download integration for the Parsi Glyph PDF core",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": ["dist"],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/diana-apps/parsi-glyph-pdf.git",
+    "directory": "packages/vue"
+  },
+  "scripts": {
+    "build": "tsc",
+    "prepack": "npm run build",
+    "demo": "npm run build && vite example --config example/vite.config.mjs --host 127.0.0.1",
+    "demo:build": "npm run build && vite build example --config example/vite.config.mjs",
+    "test": "npm run demo:build && node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@diana-apps/parsi-glyph-pdf": "0.1.0-alpha.1"
+  },
+  "peerDependencies": {
+    "vue": "^3.5.13"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "5.2.4",
+    "daisyui": "5.8.3",
+    "pdfjs-dist": "6.5.438",
+    "playwright": "1.62.1",
+    "tailwindcss": "4.3.5",
+    "@tailwindcss/postcss": "4.3.5",
+    "typescript": "5.9.3",
+    "vite": "6.4.5",
+    "vue": "3.5.44"
+  }
+}

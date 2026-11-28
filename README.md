@@ -131,3 +131,8 @@ flows across pages. The separate PDF view uses the browser's PDF reader.
 Call `renderer.render(document, 'visual', onLayout)` to receive the drawn
 bounds of flow blocks in PDF points. A block that spans pages reports one
 rectangle per page segment.
+
+## Vue adapter
+
+The [Vue package](packages/vue/README.md) uses the published core and includes
+a property inspection example tested with the Vue and Vite versions used by DiaFlow.
