@@ -1,0 +1,56 @@
+name: Prepare npm core alpha
+
+on:
+  push:
+    branches: [codex/rtl-pdf-text]
+    paths: [.github/workflows/npm-alpha.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  alpha:
+    if: github.repository == 'diana-apps/parsi-glyph-pdf' && github.ref == 'refs/heads/codex/rtl-pdf-text'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 26
+          registry-url: https://registry.npmjs.org
+      - run: npm ci
+      - run: npm test
+      - run: npm run test:browser
+        env:
+          CHROME_BIN: /usr/bin/google-chrome
+      - name: Verify the PDF signature fixture
+        run: |
+          if ! command -v pdfsig >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y poppler-utils
+          fi
+          npm run test:signature
+      - name: Pack the initial core alpha
+        run: |
+          test "$(node -p "require('./package.json').name")" = '@diana-apps/parsi-glyph-pdf'
+          test "$(node -p "require('./package.json').version")" = '0.1.0-alpha.1'
+          npm pkg delete private
+          mkdir -p "$RUNNER_TEMP/npm-alpha"
+          npm pack --pack-destination "$RUNNER_TEMP/npm-alpha"
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: parsi-glyph-pdf-core-alpha
+          path: ${{ runner.temp }}/npm-alpha/*.tgz
+          if-no-files-found: error
+      - name: Stage the public alpha for approval on npm
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_ALPHA_TOKEN }}
+        run: |
+          if [ -z "$NODE_AUTH_TOKEN" ]; then
+            echo "::notice::Core alpha built. A scoped npm token is required for staging."
+            exit 0
+          fi
+          npm exec --yes --package npm@11.21.0 -- npm stage publish "$RUNNER_TEMP"/npm-alpha/*.tgz --access public --tag next --ignore-scripts
