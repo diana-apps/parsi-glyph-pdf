@@ -1,6 +1,6 @@
 import createBidi from 'bidi-js';
 import * as hb from 'harfbuzzjs';
-import { decodePDFRawStream, PDFDocument, PDFRawStream, PDFName, PDFString, type PDFImage, type PDFRef } from 'pdf-lib';
+import { decodePDFRawStream, PDFDocument, PDFRawStream, PDFName, PDFString, type PDFImage, type PDFPage, type PDFRef } from 'pdf-lib';
 import { validatePositioned, type PositionedPdfDocument } from './positioned.js';
 import { textForActualText } from './pdf-text.js';
 import { createTrueTypeSubsetter } from './font-subset.js';
@@ -13,10 +13,15 @@ export interface HarfBuzzAssets {
   subsetWasm?: Uint8Array<ArrayBuffer>;
 }
 
+export type PdfBlock =
+  | { type: 'heading' | 'paragraph'; text: string }
+  | { type: 'table'; headers: readonly string[]; rows: readonly (readonly string[])[] }
+  | { type: 'image'; data: Uint8Array; format: 'png' | 'jpeg'; caption?: string };
+
 export interface HarfBuzzDocument {
   title: string;
   lang?: 'fa' | 'ar';
-  blocks: readonly { type: 'heading' | 'paragraph'; text: string }[];
+  blocks: readonly PdfBlock[];
 }
 
 interface PositionedGlyph {
@@ -103,7 +108,10 @@ function shapeRun(text: string, level: number, lang: string, font: hb.Font): Run
 function shapeLine(
   text: string, lang: string, font: hb.Font, contentOrder: 'logical' | 'visual', direction: 'rtl' | 'ltr' = 'rtl',
 ) {
-  const { levels } = bidi.getEmbeddingLevels(text, direction);
+  const chars = Array.from(text);
+  const rtlChars = chars.filter(char => ['R', 'AL', 'AN'].includes(bidi.getBidiCharTypeName(char))).length;
+  const naturalDirection = rtlChars || !/\p{Script=Latin}/u.test(text) ? direction : 'ltr';
+  const { levels } = bidi.getEmbeddingLevels(text, naturalDirection);
   const runs: Run[] = [];
   for (const token of text.matchAll(/\S+|\s+/gu)) {
     const offset = token.index;
@@ -138,11 +146,10 @@ function shapeLine(
     x[index] = advance;
     advance += runs[index].advance;
   }
-  const chars = Array.from(text);
-  const rtlChars = chars.filter(char => ['R', 'AL', 'AN'].includes(bidi.getBidiCharTypeName(char))).length;
-  // PDF.js may infer an LTR base for a visually ordered line whose Latin text dominates.
-  // Emit runs in reading order on those mixed lines and keep spaces in the preceding run.
-  const logical = contentOrder === 'logical' || (rtlChars > 0 && rtlChars / chars.length < 0.3);
+  const logical = contentOrder === 'logical';
+  // PDF.js infers an LTR base for Latin-heavy mixed text. Its extraction order can differ from the layout.
+  const copyAsSpan = !logical && naturalDirection === 'rtl' && chars.length > 4 &&
+    rtlChars > 0 && rtlChars / chars.length < 0.3;
   if (logical) {
     let prior: Run | undefined;
     for (const run of runs) {
@@ -163,6 +170,7 @@ function shapeLine(
   return {
     text,
     advance,
+    copyAsSpan,
     glyphs: (logical ? runs.map((_, index) => index) : order)
       .flatMap(index => runs[index].glyphs.map(glyph => ({ ...glyph, x: glyph.x + x[index] }))),
   };
@@ -275,19 +283,28 @@ function createFontEncoding(fontBytes: Uint8Array, fontName: string, resource: s
   };
 }
 
+type FontEncoding = ReturnType<typeof createFontEncoding>;
+type ShapedLine = ReturnType<typeof shapeLine>;
+
 interface RenderedLine {
   text: string;
   glyphs: PositionedGlyph[];
   x: number;
   y: number;
   size: number;
-  encoding: ReturnType<typeof createFontEncoding>;
+  advance: number;
+  copyAsSpan: boolean;
+  encoding: FontEncoding;
   rotateAbout?: { x: number; y: number };
 }
 
-function emitLine({ text, glyphs, x, y, size, encoding, rotateAbout }: RenderedLine, pageRtl: boolean) {
+function emitLine(
+  { text, glyphs, x, y, size, advance, copyAsSpan: preferSpan, encoding, rotateAbout }: RenderedLine, pageRtl: boolean,
+) {
   const scale = size / encoding.font.face.upem;
   const main = glyphs.filter(glyph => glyph.unicode !== '\u200b');
+  const spanGlyph = preferSpan ? main.find(glyph => encoding.width(glyph.gid) > 0) : undefined;
+  const copyAsSpan = spanGlyph !== undefined;
   const marks = glyphs.filter(glyph => glyph.gid && glyph.unicode === '\u200b');
   const commands: string[] = [];
   const format = (number: number) => number.toFixed(5);
@@ -306,18 +323,37 @@ function emitLine({ text, glyphs, x, y, size, encoding, rotateAbout }: RenderedL
     }
     const shift = (cursor - nextX) * 1000 / size;
     if (Math.abs(shift) >= 0.00001) row.push(format(shift));
-    row.push(`<${hexCode(encoding.code(glyph))}>`);
+    const visibleGlyph = copyAsSpan ? { ...glyph, unicode: '\u200b' } : glyph;
+    row.push(`<${hexCode(encoding.code(visibleGlyph))}>`);
     cursor = nextX + encoding.width(glyph.gid) * size / 1000;
   }
   if (row.length) commands.push(`[${row.join(' ')}] TJ`);
   const paintMarks = marks.map(glyph =>
     `1 0 0 1 ${format(x + glyph.x * scale)} ${format(y + glyph.y * scale)} Tm <${hexCode(encoding.code(glyph))}> Tj`,
   ).join('\n');
-  const decoration = paintMarks
-    ? `/Span << /ActualText <FEFF> >> BDC BT /${encoding.resource} ${size} Tf ${paintMarks} ET EMC\n`
-    : '';
+  const paint = `BT /${encoding.resource} ${size} Tf ${paintMarks} ${commands.join('\n')} ET`;
   const unicode = unicodeHex(textForActualText(text, pageRtl));
-  const content = `${decoration}/Span << /ActualText <FEFF${unicode}> >> BDC\nBT /${encoding.resource} ${size} Tf ${commands.join('\n')} ET\nEMC`;
+  let content;
+  if (spanGlyph) {
+    const levels = bidi.getEmbeddingLevels(text, 'ltr');
+    const visual = bidi.getReorderedIndices(text, levels).map(index => text[index]).join('');
+    const chunks: string[] = [];
+    for (const char of Array.from(visual)) {
+      let index = chunks.length - 1;
+      if (index < 0 || chunks[index].length + char.length > 30) index = chunks.push('') - 1;
+      chunks[index] += char;
+    }
+    const codes = chunks.map(unicode => hexCode(encoding.code({ ...spanGlyph, unicode }))).join('');
+    const glyphWidth = encoding.width(spanGlyph.gid) * size / 1000;
+    const scaleX = format(100 * advance * scale / (glyphWidth * chunks.length));
+    content = `/Span << /ActualText <FEFF> >> BDC\n${paint}\nEMC
+/Span << /ActualText <FEFF${unicode}> >> BDC\nq BT /${encoding.resource} ${size} Tf 3 Tr ${scaleX} Tz 1 0 0 1 ${format(x)} ${format(y)} Tm <${codes}> Tj ET Q\nEMC`;
+  } else {
+    const decoration = paintMarks
+      ? `/Span << /ActualText <FEFF> >> BDC BT /${encoding.resource} ${size} Tf ${paintMarks} ET EMC\n`
+      : '';
+    content = `${decoration}/Span << /ActualText <FEFF${unicode}> >> BDC\nBT /${encoding.resource} ${size} Tf ${commands.join('\n')} ET\nEMC`;
+  }
   if (!rotateAbout) return content;
   return `q 0 1 -1 0 ${format(rotateAbout.x + rotateAbout.y)} ${format(rotateAbout.y - rotateAbout.x)} cm\n${content}\nQ`;
 }
@@ -348,7 +384,22 @@ async function embedPng(pdf: PDFDocument, data: Uint8Array): Promise<PDFImage> {
   return image;
 }
 
-/** A direct TrueType/ToUnicode writer for evaluating the reconstructed Claude approach. */
+function imageLoader(pdf: PDFDocument) {
+  const images = new Map<string, Map<Uint8Array, PDFImage>>();
+  return async (data: Uint8Array, format: 'png' | 'jpeg') => {
+    if (format !== 'png' && format !== 'jpeg') throw new TypeError('Unsupported image format');
+    let byData = images.get(format);
+    if (!byData) images.set(format, byData = new Map());
+    let image = byData.get(data);
+    if (!image) {
+      image = await (format === 'png' ? embedPng(pdf, data) : pdf.embedJpg(data));
+      byData.set(data, image);
+    }
+    return image;
+  };
+}
+
+/** Create a browser-first PDF renderer with HarfBuzz shaping and embedded TrueType subsets. */
 export async function createHarfBuzzPdfRenderer(assets: HarfBuzzAssets = {}) {
   const [regularBytes, boldBytes, subsetWasm] = await Promise.all([
     assets.regular ?? loadAsset(regularUrl),
@@ -370,6 +421,18 @@ export async function createHarfBuzzPdfRenderer(assets: HarfBuzzAssets = {}) {
     return lines.map(line => emitLine(line, rtl >= ltr)).join('\n');
   }
 
+  function finishDocument(
+    pdf: PDFDocument, pages: { page: PDFPage; lines: RenderedLine[] }[], encodings: FontEncoding[],
+  ) {
+    const streams = pages.map(({ lines }) => lineStream(lines));
+    const resources = encodings.map(font => [PDFName.of(font.resource), font.embed(pdf)] as const);
+    for (const [index, { page }] of pages.entries()) {
+      for (const [name, ref] of resources) page.node.setFontDictionary(name, ref);
+      page.node.addContentStream(pdf.context.register(pdf.context.flateStream(streams[index])));
+    }
+    return pdf.save({ updateFieldAppearances: false });
+  }
+
   return {
     async renderPositioned(document: PositionedPdfDocument): Promise<Uint8Array> {
       validatePositioned(document);
@@ -379,7 +442,7 @@ export async function createHarfBuzzPdfRenderer(assets: HarfBuzzAssets = {}) {
       const pdf = await PDFDocument.create();
       pdf.setTitle(document.title);
       const { regular, bold } = fonts();
-      const images = new Map<Uint8Array, PDFImage>();
+      const getImage = imageLoader(pdf);
       const outputPages = [];
       for (const elements of document.pages) {
         const page = pdf.addPage([width, height]);
@@ -394,11 +457,7 @@ export async function createHarfBuzzPdfRenderer(assets: HarfBuzzAssets = {}) {
             continue;
           }
           if (item.type === 'image') {
-            let img = images.get(item.data);
-            if (!img) {
-              img = await (item.format === 'png' ? embedPng(pdf, item.data) : pdf.embedJpg(item.data));
-              images.set(item.data, img);
-            }
+            const img = await getImage(item.data, item.format);
             page.drawImage(img, { x: item.x, y: height - item.y - item.height, width: item.width, height: item.height });
             continue;
           }
@@ -424,15 +483,10 @@ export async function createHarfBuzzPdfRenderer(assets: HarfBuzzAssets = {}) {
             });
           }
         }
-        outputPages.push({ page, stream: lineStream(lines) });
+        outputPages.push({ page, lines });
       }
 
-      const fixedFonts = [regular, bold].map(font => [PDFName.of(font.resource), font.embed(pdf)] as const);
-      for (const { page, stream } of outputPages) {
-        for (const [resource, ref] of fixedFonts) page.node.setFontDictionary(resource, ref);
-        page.node.addContentStream(pdf.context.register(pdf.context.flateStream(stream)));
-      }
-      return pdf.save({ updateFieldAppearances: false });
+      return finishDocument(pdf, outputPages, [regular, bold]);
     },
 
     async render(document: HarfBuzzDocument, contentOrder: 'logical' | 'visual' = 'visual'): Promise<Uint8Array> {
@@ -441,38 +495,177 @@ export async function createHarfBuzzPdfRenderer(assets: HarfBuzzAssets = {}) {
       const pdf = await PDFDocument.create();
       pdf.setTitle(document.title);
       const { regular, bold } = fonts();
-      const pages: RenderedLine[][] = [[]];
-      let y = layout.height - layout.padding;
-      const blocks = [{ type: 'heading', text: document.title }, ...document.blocks];
+      const getImage = imageLoader(pdf);
+      const { width, height, padding } = layout;
+      const contentWidth = width - padding * 2;
+      const pageTop = height - padding;
+      const pages: { page: PDFPage; lines: RenderedLine[] }[] = [];
+      let page: PDFPage;
+      let lines: RenderedLine[];
+      let y: number;
 
-      for (const [index, block] of blocks.entries()) {
-        if (block.type !== 'heading' && block.type !== 'paragraph') throw new TypeError('Expected a text block');
-        const encoding = block.type === 'heading' ? bold : regular;
-        const size = index === 0 ? 20 : block.type === 'heading' ? 15 : 12;
-        const shape = (line: string) => shapeLine(line, lang, encoding.font, contentOrder);
-        const maxUnits = (layout.width - layout.padding * 2) * encoding.font.face.upem / size;
-        for (const line of wrap(block.text, maxUnits, shape)) {
-          if (y < layout.padding + size) {
-            pages.push([]);
-            y = layout.height - layout.padding;
-          }
-          if (line.glyphs.length) {
-            const x = layout.width - layout.padding - line.advance * size / encoding.font.face.upem;
-            pages.at(-1)!.push({ ...line, x, y, size, encoding });
-          }
+      function addPage() {
+        page = pdf.addPage([width, height]);
+        lines = [];
+        pages.push({ page, lines });
+        y = pageTop;
+      }
+
+      function shapeText(value: string, available: number, size: number, encoding: FontEncoding) {
+        const { font } = encoding;
+        const shape = (text: string) => shapeLine(text, lang, font, contentOrder);
+        return wrap(value, available * font.face.upem / size, shape);
+      }
+
+      function placeText(line: ShapedLine, right: number, baseline: number, size: number, encoding: FontEncoding) {
+        if (!line.glyphs.length) return;
+        const x = right - line.advance * size / encoding.font.face.upem;
+        lines.push({ ...line, x, y: baseline, size, encoding });
+      }
+
+      function paragraph(text: string, size: number, encoding: FontEncoding, centered = false) {
+        for (const line of shapeText(text, contentWidth, size, encoding)) {
+          if (y < padding + size) addPage();
+          const advance = line.advance * size / encoding.font.face.upem;
+          const right = centered ? (width + advance) / 2 : width - padding;
+          placeText(line, right, y, size, encoding);
           y -= size * 1.6;
         }
         y -= size * 0.45;
       }
 
-      const streams = pages.map(lineStream);
-      const resources = pdf.context.obj({ PR: regular.embed(pdf), PB: bold.embed(pdf) });
-      for (const contents of streams) {
-        const page = pdf.addPage([layout.width, layout.height]);
-        page.node.set(PDFName.of('Resources'), pdf.context.obj({ Font: resources }));
-        page.node.set(PDFName.of('Contents'), pdf.context.register(pdf.context.flateStream(contents)));
+      function table({ headers, rows }: Extract<PdfBlock, { type: 'table' }>) {
+        if (!headers.length || rows.some(row => row.length !== headers.length)) {
+          throw new TypeError('Every row must have the same number of cells as the header');
+        }
+
+        const size = 10;
+        const leading = 14;
+        const inset = 6;
+        const column = contentWidth / headers.length;
+        const innerWidth = column - inset * 2;
+        if (innerWidth < size) throw new RangeError('Too many columns for the page width');
+        const segmenter = new Intl.Segmenter(lang, { granularity: 'grapheme' });
+
+        function shapeCells(row: readonly string[], encoding: FontEncoding) {
+          const maxUnits = innerWidth * encoding.font.face.upem / size;
+          const shape = (text: string) => shapeLine(text, lang, encoding.font, contentOrder);
+          return row.map(value => shapeText(value, innerWidth, size, encoding).flatMap(line => {
+            if (line.advance <= maxUnits) return [line];
+            // Break unspaced identifiers at grapheme boundaries inside the cell.
+            const parts: ShapedLine[] = [];
+            let current = shape('');
+            for (const { segment } of segmenter.segment(line.text)) {
+              const candidate = shape(current.text + segment);
+              if (current.text && candidate.advance > maxUnits) {
+                parts.push(current);
+                current = shape(segment);
+              } else {
+                current = candidate;
+              }
+            }
+            return [...parts, current];
+          }));
+        }
+
+        function numberOfLines(cells: ShapedLine[][]) {
+          return Math.max(1, ...cells.map(cell => cell.length));
+        }
+
+        function drawRow(cells: ShapedLine[][], encoding: FontEncoding, start: number, count: number) {
+          const bottom = y - (inset * 2 + count * leading);
+          const right = width - padding;
+          for (const edge of [y, bottom]) {
+            page.drawLine({ start: { x: padding, y: edge }, end: { x: right, y: edge }, thickness: 0.5 });
+          }
+          for (let index = 0; index <= cells.length; index++) {
+            const x = right - index * column;
+            page.drawLine({ start: { x, y }, end: { x, y: bottom }, thickness: 0.5 });
+          }
+          // Preserve reading order across aligned cells on each baseline.
+          for (let offset = 0; offset < count; offset++) {
+            for (const [index, cell] of cells.entries()) {
+              const line = cell[start + offset];
+              if (line) placeText(line, right - column * index - inset, y - inset - size - leading * offset, size, encoding);
+            }
+          }
+          y = bottom;
+        }
+
+        const head = shapeCells(headers, bold);
+        const headCount = numberOfLines(head);
+        const headHeight = headCount * leading + inset * 2;
+        const firstRowHeight = rows.length ? leading + inset * 2 : 0;
+        if (headHeight + firstRowHeight > pageTop - padding) {
+          throw new RangeError('Table header is too tall for the page');
+        }
+
+        if (y - padding < headHeight + firstRowHeight) addPage();
+        drawRow(head, bold, 0, headCount);
+        for (const row of rows) {
+          const cells = shapeCells(row, regular);
+          const total = numberOfLines(cells);
+          for (let offset = 0; offset < total;) {
+            let capacity = Math.floor((y - padding - inset * 2) / leading);
+            if (capacity < 1) {
+              addPage();
+              drawRow(head, bold, 0, headCount);
+              capacity = Math.floor((y - padding - inset * 2) / leading);
+            }
+            const count = Math.min(capacity, total - offset);
+            drawRow(cells, regular, offset, count);
+            offset += count;
+          }
+        }
+        y -= 10;
       }
-      return pdf.save({ updateFieldAppearances: false });
+
+      let imageNumber = 0;
+      async function figure(block: Extract<PdfBlock, { type: 'image' }>) {
+        const image = await getImage(block.data, block.format);
+        imageNumber++;
+        const caption = block.caption === undefined
+          ? undefined
+          : `${lang === 'fa' ? 'شکل' : 'شكل'} ${imageNumber}: ${block.caption}`;
+        const captionSize = 10;
+        const captionReserve = caption === undefined ? 0 : Math.min(
+          shapeText(caption, contentWidth, captionSize, regular).length * 16 + 12,
+          (pageTop - padding) / 2,
+        );
+        const scale = Math.min(
+          contentWidth * 0.75 / image.width,
+          (pageTop - padding - captionReserve) / image.height,
+        );
+        const imageWidth = image.width * scale;
+        const imageHeight = image.height * scale;
+        if (y - padding < imageHeight + captionReserve) addPage();
+        page.drawImage(image, { x: (width - imageWidth) / 2, y: y - imageHeight, width: imageWidth, height: imageHeight });
+        y -= imageHeight + 12;
+        if (caption !== undefined) paragraph(caption, captionSize, regular, true);
+      }
+
+      addPage();
+      paragraph(document.title, 20, bold);
+      for (const block of document.blocks) {
+        switch (block.type) {
+          case 'heading':
+            paragraph(block.text, 15, bold);
+            break;
+          case 'paragraph':
+            paragraph(block.text, 12, regular);
+            break;
+          case 'table':
+            table(block);
+            break;
+          case 'image':
+            await figure(block);
+            break;
+          default:
+            throw new TypeError('Unsupported PDF block');
+        }
+      }
+
+      return finishDocument(pdf, pages, [regular, bold]);
     },
   };
 }

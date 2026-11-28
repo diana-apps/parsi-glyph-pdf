@@ -47,7 +47,7 @@ async function extractPdfJs(file) {
     const pages = [];
     for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber++) {
       const page = await pdf.getPage(pageNumber);
-      pages.push((await page.getTextContent()).items.map(item => item.str + (item.hasEOL ? '\n' : ' ')).join(''));
+      pages.push((await page.getTextContent()).items.map(item => item.str + (item.hasEOL ? '\n' : '')).join(''));
     }
     return pages.join('\n');
   } finally {

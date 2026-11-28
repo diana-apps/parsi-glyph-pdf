@@ -7,7 +7,7 @@ import { createPdfRenderer } from '../dist/index.js';
 import { createDirectRenderer } from './direct-fixture.mjs';
 import { loadAssets } from './fixtures.mjs';
 
-test('both positioned renderers preserve text, rules, images, and explicit page breaks', async () => {
+test('the positioned renderer preserves text, rules, images, and explicit page breaks', async () => {
   const image = await readFile(new URL('./diagram.png', import.meta.url));
   const label = 'گزارش بازدید ملک';
   const document = {
@@ -22,28 +22,26 @@ test('both positioned renderers preserve text, rules, images, and explicit page 
       [{ type: 'text', x: 20, y: 30, width: 180, height: 28, size: 12, value: 'مساحت باقیمانده' }],
     ],
   };
-  const renderers = [await createPdfRenderer(await loadAssets()), await createDirectRenderer()];
-  for (const renderer of renderers) {
-    const data = await renderer.renderPositioned(document);
-    const task = getDocument({ data, useSystemFonts: false });
-    try {
-      const pdf = await task.promise;
-      assert.equal(pdf.numPages, 2);
-      const first = await pdf.getPage(1);
-      const second = await pdf.getPage(2);
-      const items = (await first.getTextContent()).items;
-      const firstText = items.map(item => item.str).join('');
-      const verticalLabel = items.find(item => item.str === 'مشخصات سند');
-      assert.ok(verticalLabel && Math.abs(verticalLabel.transform[1]) > 0);
-      const secondText = (await second.getTextContent()).items.map(item => item.str).join('');
-      assert.ok(firstText.includes(label));
-      assert.ok(secondText.includes('مساحت باقیمانده'));
-      const operators = (await first.getOperatorList()).fnArray;
-      assert.ok(operators.some(op => [OPS.paintImageXObject, OPS.paintInlineImageXObject].includes(op)));
-      assert.ok(operators.includes(OPS.constructPath));
-    } finally {
-      await task.destroy();
-    }
+  const renderer = await createPdfRenderer(await loadAssets());
+  const data = await renderer.renderPositioned(document);
+  const task = getDocument({ data, useSystemFonts: false });
+  try {
+    const pdf = await task.promise;
+    assert.equal(pdf.numPages, 2);
+    const first = await pdf.getPage(1);
+    const second = await pdf.getPage(2);
+    const items = (await first.getTextContent()).items;
+    const firstText = items.map(item => item.str).join('');
+    const verticalLabel = items.find(item => item.str === 'مشخصات سند');
+    assert.ok(verticalLabel && Math.abs(verticalLabel.transform[1]) > 0);
+    const secondText = (await second.getTextContent()).items.map(item => item.str).join('');
+    assert.ok(firstText.includes(label));
+    assert.ok(secondText.includes('مساحت باقیمانده'));
+    const operators = (await first.getOperatorList()).fnArray;
+    assert.ok(operators.some(op => [OPS.paintImageXObject, OPS.paintInlineImageXObject].includes(op)));
+    assert.ok(operators.includes(OPS.constructPath));
+  } finally {
+    await task.destroy();
   }
 });
 

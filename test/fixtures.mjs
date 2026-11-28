@@ -1,12 +1,12 @@
 import { readFile } from 'node:fs/promises';
 
 export const loadAssets = async () => {
-  const [wasm, regular, bold] = await Promise.all(
-    ['typst-compiler.wasm', 'Vazirmatn-Regular.ttf', 'Vazirmatn-Bold.ttf'].map(
+  const [subsetWasm, regular, bold] = await Promise.all(
+    ['harfbuzz-subset.wasm', 'Vazirmatn-Regular.ttf', 'Vazirmatn-Bold.ttf'].map(
       name => readFile(new URL(`../dist/assets/${name}`, import.meta.url))
     )
   );
-  return { wasm, regular, bold };
+  return { subsetWasm, regular, bold };
 };
 
 export const unicodeSamples = [

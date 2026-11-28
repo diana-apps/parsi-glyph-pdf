@@ -7,9 +7,7 @@
 {
   "imports": {
     "parsi-glyph-pdf": "./node_modules/parsi-glyph-pdf/dist/index.js",
-    "parsi-glyph-pdf/harfbuzz": "./node_modules/parsi-glyph-pdf/dist/harfbuzz-pdf.js",
     "harfbuzzjs": "./node_modules/harfbuzzjs/dist/index.mjs",
-    "@myriaddreamin/typst-ts-web-compiler": "./node_modules/@myriaddreamin/typst-ts-web-compiler/pkg/wasm-pack-shim.mjs",
     "bidi-js": "./node_modules/bidi-js/dist/bidi.mjs",
     "pdf-lib": "./node_modules/pdf-lib/dist/pdf-lib.esm.min.js",
     "pdfjs-lib": "./node_modules/pdfjs-dist/build/pdf.mjs"
@@ -28,16 +26,12 @@ const { EventBus, PDFFindController, FindState } = await import('./node_modules/
 const result = document.querySelector('#result');
 const mode = new URLSearchParams(location.search);
 const reference = mode.has('reference');
-const original = ['سلام دنیا', 'این می‌شود (ABC-123) در سال ۱۴۰۵.', 'السَّلَامُ عَلَيْكُمْ'];
-if (mode.has('direct')) original.push('میان شرکت ABC Co. و آقای حسین (کارفرما)');
+const original = ['سلام دنیا', 'این می‌شود (ABC-123) در سال ۱۴۰۵.', 'السَّلَامُ عَلَيْكُمْ', 'میان شرکت ABC Co. و آقای حسین (کارفرما)'];
 
 try {
-  const createRenderer = mode.has('direct')
-    ? (await import('parsi-glyph-pdf/harfbuzz')).createHarfBuzzPdfRenderer
-    : createPdfRenderer;
   const source = reference
     ? { url: '/reference.pdf' }
-    : { data: await (await createRenderer()).render({
+    : { data: await (await createPdfRenderer()).render({
         title: 'آزمون کپی و جست‌وجو',
         blocks: original.map(text => ({ type: 'paragraph', text })),
       }) };

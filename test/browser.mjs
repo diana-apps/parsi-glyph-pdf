@@ -58,7 +58,7 @@ try {
   const page = await browser.newPage({ permissions: ['clipboard-read', 'clipboard-write'] });
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
-  await page.goto(`http://127.0.0.1:${server.address().port}/${reference ? '?reference' : process.env.PARSI_DIRECT === '1' ? '?direct' : ''}`);
+  await page.goto(`http://127.0.0.1:${server.address().port}/${reference ? '?reference' : ''}`);
   await page.waitForFunction(() => document.querySelector('#result').textContent !== 'pending', null,
     { timeout: 15000 }).catch(error => { throw new Error([error.message, ...errors].join('\n')); });
   const result = await page.locator('#result').textContent();
@@ -71,8 +71,7 @@ try {
     await page.evaluate(() => getSelection().selectAllChildren(document.querySelector('#copy-test')));
     await page.keyboard.press('Control+c');
     const clipboard = await page.evaluate(() => navigator.clipboard.readText());
-    const samples = ['سلام دنیا', 'این می‌شود (ABC-123) در سال ۱۴۰۵.', 'السَّلَامُ عَلَيْكُمْ'];
-    if (process.env.PARSI_DIRECT === '1') samples.push('میان شرکت ABC Co. و آقای حسین (کارفرما)');
+    const samples = ['سلام دنیا', 'این می‌شود (ABC-123) در سال ۱۴۰۵.', 'السَّلَامُ عَلَيْكُمْ', 'میان شرکت ABC Co. و آقای حسین (کارفرما)'];
     for (const sample of samples) {
       assert.ok(clipboard.normalize('NFC').includes(sample.normalize('NFC')), `Clipboard missed: ${sample}`);
     }

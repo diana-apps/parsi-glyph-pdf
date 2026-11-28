@@ -50,3 +50,23 @@ test('copies Persian and Arabic from the visible glyphs with their original Unic
     await task.destroy();
   }
 });
+
+test('preserves punctuation in Latin-only and Latin-heavy mixed paragraphs', async () => {
+  const samples = [
+    'Latin only: an A4 page with many words and 123.4 digits.',
+    'Welcome to the PDF proof: شماره (File A-123, rev. 2) اکنون.',
+  ];
+  const data = await renderer.render({
+    title: 'گزارش آزمایشی',
+    blocks: samples.map(text => ({ type: 'paragraph', text })),
+  });
+  const task = getDocument({ data, useSystemFonts: false });
+  try {
+    const pdf = await task.promise;
+    const { items } = await (await pdf.getPage(1)).getTextContent();
+    const text = items.map(item => item.str + (item.hasEOL ? '\n' : '')).join('');
+    for (const sample of samples) assert.ok(text.includes(sample), sample);
+  } finally {
+    await task.destroy();
+  }
+});

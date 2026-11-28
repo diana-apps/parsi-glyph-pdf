@@ -22,6 +22,14 @@ test('renders a valid handover PDF with a multipage table and inline raster imag
     assert.match(firstText, /۱۴۰۵/u);
     assert.match(firstText, /ROW-1000/u);
     assert.match(finalText, /ROW-1069/u);
+    const sections = [];
+    for (let number = 1; number <= pdf.numPages; number++) {
+      const page = await pdf.getPage(number);
+      const text = (await page.getTextContent()).items.map(item => item.str).join(' ');
+      assert.match(text, /شماره/u, 'table header repeats on each table page');
+      sections.push(text);
+    }
+    assert.deepEqual(sections.join(' ').match(/ROW-\d{4}/gu), Array.from({ length: 70 }, (_, i) => `ROW-${1000 + i}`));
     assert.match(Buffer.from(output).toString('latin1'), /\/Subtype \/Image/u);
     await mkdir('artifacts', { recursive: true });
     await writeFile('artifacts/handover-demo.pdf', output);
@@ -30,7 +38,7 @@ test('renders a valid handover PDF with a multipage table and inline raster imag
   }
 });
 
-test('rejects a ragged table and accepts text containing Typst metacharacters', async () => {
+test('rejects a ragged table and accepts literal punctuation and markup-like text', async () => {
   await assert.rejects(renderer.render({
     title: 'آزمون',
     blocks: [{ type: 'table', headers: ['عنوان'], rows: [['یک', 'دو']] }],

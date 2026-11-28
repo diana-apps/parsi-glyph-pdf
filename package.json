@@ -25,16 +25,15 @@
     "node": ">=22.13.0"
   },
   "scripts": {
-    "build": "tsc && node scripts/copy-assets.mjs",
+    "build": "node --input-type=module -e \"import { rm } from 'node:fs/promises'; await rm('dist', { recursive: true, force: true })\" && tsc && node scripts/copy-assets.mjs",
     "test": "npm run build && node --test test/shaping.test.mjs test/render.test.mjs test/direct.test.mjs test/positioned.test.mjs",
-    "test:release": "npm test && npm run test:browser && PARSI_DIRECT=1 node test/browser.mjs && node --test test/release.mjs test/direct-release.mjs",
+    "test:release": "npm test && npm run test:browser && node --test test/release.mjs test/direct-release.mjs",
     "prepublishOnly": "npm run test:release",
     "test:browser": "node test/browser.mjs",
-    "test:direct": "PARSI_DIRECT=1 node test/browser.mjs && node test/direct-release.mjs",
+    "test:direct": "npm run test:browser && node test/direct-release.mjs",
     "test:reference": "node test/claude-reference.mjs"
   },
   "dependencies": {
-    "@myriaddreamin/typst-ts-web-compiler": "0.7.0",
     "bidi-js": "1.1.0",
     "harfbuzzjs": "1.6.3",
     "pdf-lib": "1.17.1"
